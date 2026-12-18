@@ -9,6 +9,7 @@ import uuid
 from contextlib import contextmanager
 from typing import Any, Iterable, Iterator
 
+from . import __version__
 from .config import get_paths
 from .util import utcnow
 
@@ -240,7 +241,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "log_retention_days": 30,
     "leak_audit_baseline": None,
     "last_daily_digest": None,
-    "app_version": "1.0.0",
+    "app_version": __version__,
 }
 
 
@@ -278,6 +279,7 @@ def init_db() -> None:
         _relocate_paths(conn)
         for k, v in DEFAULT_SETTINGS.items():
             conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, json.dumps(v)))
+        conn.execute("UPDATE settings SET value=? WHERE key='app_version'", (json.dumps(__version__),))
     if os.environ.get("COLDPILOT_DEMO") == "1":
         seed_demo_if_empty()
 

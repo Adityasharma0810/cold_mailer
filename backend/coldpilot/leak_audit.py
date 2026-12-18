@@ -102,11 +102,12 @@ def _scan_dir(base: Path, excludes: list[Path], files: dict[str, tuple[int, int]
                 elif entry.is_file(follow_symlinks=False):
                     st = entry.stat(follow_symlinks=False)
                     files[os.path.normcase(os.path.abspath(path)).lower()] = (st.st_size, st.st_mtime_ns)
-            except OSError:
-                continue
+            except OSError as exc:
+                if len(errors) < 50:
+                    errors.append(f"{entry.path}: {type(exc).__name__}")
 
 
-def read_run_keys() -> dict[str, str]:
+def read_run_keys(errors: list[str] | None = None) -> dict[str, str]:
     result: dict[str, str] = {}
     try:
         import winreg  # type: ignore
@@ -121,12 +122,17 @@ def read_run_keys() -> dict[str, str]:
                 while True:
                     try:
                         name, value, typ = winreg.EnumValue(key, i)
-                    except OSError:
+                    except OSError as exc:
+                        if getattr(exc, "winerror", None) != 259 and errors is not None:
+                            errors.append(f"{full}: {type(exc).__name__}")
                         break
                     result[f"{full}::{name}"] = f"{typ}:{value}"
                     i += 1
-        except OSError:
+        except FileNotFoundError:
             continue
+        except OSError as exc:
+            if errors is not None:
+                errors.append(f"{full}: {type(exc).__name__}")
     return result
 
 
@@ -142,7 +148,7 @@ def snapshot(paths: RuntimePaths | None = None, skip_names: set[str] | None = No
     skip = skip_names if skip_names is not None else set()
     for d in roots:
         _scan_dir(d, excludes, files, errors, skip)
-    reg = read_run_keys()
+    reg = read_run_keys(errors)
     return Snapshot(
         files=files, registry=reg, roots=[str(r) for r in roots],
         excluded_roots=[str(x) for x in excludes], errors=errors,
@@ -172,9 +178,12 @@ def diff(before: Snapshot, after: Snapshot, limit: int = 500) -> dict[str, Any]:
             reg_removed.append(key)
     total_created = len(created)
     total_modified = len(modified)
-    clean = total_created == 0 and total_modified == 0 and not reg_added and not reg_changed and not reg_removed
+    errors = list(dict.fromkeys(before.errors + after.errors))
+    complete = bool(before.roots) and before.roots == after.roots and not errors
+    clean = complete and total_created == 0 and total_modified == 0 and not reg_added and not reg_changed and not reg_removed
     return {
         "clean": clean,
+        "complete": complete,
         "created_count": total_created,
         "modified_count": total_modified,
         "created": created[:limit],
@@ -187,7 +196,7 @@ def diff(before: Snapshot, after: Snapshot, limit: int = 500) -> dict[str, Any]:
         "excluded_roots": after.excluded_roots,
         "file_count_before": before.file_count,
         "file_count_after": after.file_count,
-        "errors": after.errors[:20],
+        "errors": errors[:20],
         "before_at": before.taken_at,
         "after_at": after.taken_at,
     }

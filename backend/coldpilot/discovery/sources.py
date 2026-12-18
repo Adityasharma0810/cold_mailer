@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 
 from ..db import get_all_settings, log_app
 from ..security import clean_text
+from ..vault import VAULT, VaultLocked
 from .net import FETCHER, FetchError, domain_of, is_blocked_domain, registrable_domain
 
 AGGREGATORS = {
@@ -33,6 +34,31 @@ SOURCE_LABELS = {
     "eu_startups": "EU-Startups", "duckduckgo": "DuckDuckGo", "searxng": "SearXNG", "regional": "Regional lists",
 }
 SOURCES = list(SOURCE_LABELS.keys())
+
+
+def _provider_key(name: str) -> str:
+    try:
+        return (VAULT.get(f"setting:{name}") or "").strip()
+    except VaultLocked:
+        return ""
+
+
+def _company_link(post: BeautifulSoup) -> str:
+    """Keep the actual destination when the anchor text is a label or truncated."""
+    for anchor in post.select("a[href]"):
+        url = anchor["href"].strip()
+        host = domain_of(url)
+        if not re.match(r"^https?://", url, re.I) or "." not in host:
+            continue
+        if is_blocked_domain(host) or registrable_domain(host) in AGGREGATORS | {
+            "greenhouse.io", "lever.co", "ashbyhq.com", "workable.com", "notion.site",
+            "bit.ly", "forms.gle", "calendly.com", "applytojob.com",
+        }:
+            continue
+        if not re.fullmatch(r"[a-z0-9.-]+", host) or re.fullmatch(r"[0-9.]+", host):
+            continue
+        return "https://" + host
+    return ""
 
 
 def _clean_name(name: str) -> str:
@@ -152,10 +178,12 @@ def _parse_feed(url: str, notes: list[str] | None = None) -> list[dict[str, Any]
     parsed = feedparser.parse(txt)
     out = []
     for e in parsed.entries[:40]:
+        summary = BeautifulSoup(getattr(e, "summary", "") or "", "html.parser")
         out.append({
             "title": clean_text(getattr(e, "title", "") or "", 240),
             "link": getattr(e, "link", "") or "",
-            "summary": clean_text(BeautifulSoup(getattr(e, "summary", "") or "", "html.parser").get_text(" ", strip=True), 600),
+            "summary": clean_text(summary.get_text(" ", strip=True), 600),
+            "company_link": _company_link(summary),
             "published": getattr(e, "published", "") or getattr(e, "updated", "") or "",
         })
     return out
@@ -249,7 +277,8 @@ def fetch_hackernews(country: str = "", sector: str = "", cursor: str | None = N
     data = FETCHER.get_json("https://hn.algolia.com/api/v1/search", params={"tags": f"comment,story_{story_id}", "hitsPerPage": 40, "page": page}, ttl=3 * 3600, robots=False, count_page=False)
     out: list[dict[str, Any]] = []
     for h in data.get("hits") or []:
-        text = BeautifulSoup(str(h.get("comment_text") or ""), "html.parser").get_text("\n", strip=True)
+        post = BeautifulSoup(str(h.get("comment_text") or ""), "html.parser")
+        text = post.get_text("\n", strip=True)
         if not text or len(text) < 30:
             continue
         lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
@@ -264,9 +293,9 @@ def fetch_hackernews(country: str = "", sector: str = "", cursor: str | None = N
             continue
         country_hit = country and country.lower() in text.lower()
         hiring = _clean_name(head, )[:150]
-        website = ""
+        website = _company_link(post)
         m = re.search(r"https?://[^\s\)\]>]+", head)
-        if m:
+        if not website and m:
             website = m.group(0).rstrip(".,;)")
         # A company domain often appears in the header segment.
         host = domain_of(website)
@@ -314,8 +343,9 @@ def fetch_producthunt(country: str = "", sector: str = "", cursor: str | None = 
         if m:
             website = urllib.parse.unquote(m.group(1))
             host = domain_of(website)
-        if not host and e.get("summary"):
-            um = re.search(r'href="(https?://[^"]+)"', e.get("summary") or "")
+        if not host and e.get("company_link"):
+            website = e["company_link"]
+            host = domain_of(website)
         if not host:
             website, host = resolve_domain(name, country, notes)
         if not host:
@@ -383,7 +413,7 @@ def fetch_ycombinator(country: str = "", sector: str = "", cursor: str | None = 
 
 def fetch_github(country: str = "", sector: str = "", cursor: str | None = None, limit: int = 10, notes: list[str] | None = None) -> tuple[list[dict[str, Any]], str | None]:
     page = int(cursor.split(":")[1]) if cursor and cursor.startswith("page:") else 1
-    token = (get_all_settings().get("github_token") or "").strip()
+    token = _provider_key("github_token")
     headers = {"Accept": "application/vnd.github+json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -489,10 +519,10 @@ def fetch_sec_edgar(country: str = "", sector: str = "", cursor: str | None = No
 def fetch_companies_house(country: str = "", sector: str = "", cursor: str | None = None, limit: int = 12, notes: list[str] | None = None) -> tuple[list[dict[str, Any]], str | None]:
     if country and country not in ("United Kingdom", "UK", "Great Britain"):
         return [], None
-    key = (get_all_settings().get("companies_house_key") or "").strip()
+    key = _provider_key("companies_house_key")
     if not key:
         if notes is not None:
-            notes.append("Companies House skipped: add an API key under Accounts & API keys")
+            notes.append("Companies House skipped. Unlock the vault and add an API key under Settings.")
         return [], None
     since = (_dt.date.today() - _dt.timedelta(days=45)).isoformat()
     data = FETCHER.get_json("https://api.company-information.service.gov.uk/advanced-search/companies",
@@ -519,7 +549,7 @@ def fetch_opencorporates(country: str = "", sector: str = "", cursor: str | None
     jur = {"United States": "us_de,us_ca,us_ny", "United Kingdom": "gb", "Germany": "de", "India": "in", "Singapore": "sg", "Canada": "ca_on,ca_bc", "Australia": "au"}.get(country, "")
     if not jur:
         return [], None
-    key = (get_all_settings().get("opencorporates_key") or "").strip()
+    key = _provider_key("opencorporates_key")
     params: dict[str, Any] = {"q": sector or "software", "jurisdiction_code": jur.split(",")[0], "per_page": 20}
     if key:
         params["api_token"] = key

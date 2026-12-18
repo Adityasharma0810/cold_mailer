@@ -174,7 +174,7 @@ class PoliteFetcher:
         if is_blocked_domain(host):
             raise FetchError(f"{host} is excluded from discovery (no scraping of social/login-walled sites)")
         full = url + ("?" + urllib.parse.urlencode(params) if params else "")
-        key = "GET:" + full + "|" + json.dumps(headers or {}, sort_keys=True)
+        key = hashlib.sha256(json.dumps([full, headers or {}, auth], sort_keys=True).encode()).hexdigest()
         cached = self._cache_get(key, ttl)
         if cached is not None:
             return cached
@@ -191,7 +191,7 @@ class PoliteFetcher:
         try:
             r = self._client_get().get(url, params=params, headers=headers, auth=auth)
         except Exception as exc:
-            raise FetchError(f"Network error fetching {host}: {type(exc).__name__}: {str(exc)[:140]}") from exc
+            raise FetchError(f"Network error fetching {host}: {type(exc).__name__}") from None
         if r.status_code >= 400:
             raise FetchError(f"HTTP {r.status_code} from {host}")
         text = r.text

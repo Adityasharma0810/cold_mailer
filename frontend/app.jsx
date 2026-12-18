@@ -1095,7 +1095,17 @@ function Config() {
             Check for leaks
           </button>
         </div>
-        {report && <pre>{JSON.stringify(report, null, 2)}</pre>}
+        {report && (
+          <>
+            <p role="status">
+              {report.has_baseline ? "Baseline saved. Use the app, then check for leaks."
+                : !report.complete ? "Incomplete scan. Check the errors and scanned folders below."
+                : report.clean ? "No changes detected in the scanned locations."
+                : "Changes detected. Other programs may also have changed these locations."}
+            </p>
+            <pre>{JSON.stringify(report, null, 2)}</pre>
+          </>
+        )}
       </Box>
     </>
   );

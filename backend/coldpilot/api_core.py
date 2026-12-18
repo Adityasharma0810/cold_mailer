@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
 
-from . import accounts as acct
+from . import __version__, accounts as acct
 from . import alerts as alerts_mod
 from .api_common import STARTED_AT, as_bool, as_float, as_int, bg_enabled, ensure_dict, require_unlocked, unlocked, vault_status
 from .campaigns import ENGINE, campaign_stats, list_campaigns
@@ -98,7 +98,7 @@ def _validate_setting(key: str, value: Any) -> Any:
 # --------------------------------------------------------------------------- root / health
 @router.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "uptime_s": round(time.time() - STARTED_AT, 1), "root": str(get_paths().root), "version": get_all_settings().get("app_version", "1.0.0")}
+    return {"ok": True, "uptime_s": round(time.time() - STARTED_AT, 1), "root": str(get_paths().root), "version": __version__}
 
 
 @router.get("/api/root")
@@ -236,7 +236,7 @@ def settings_patch(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
                 if v not in (None, ""):
                     secrets[k] = str(v).strip()
                 else:
-                    VAULT.delete(f"setting:{k}")
+                    VAULT.delete(k if k == "telegram_bot_token" else f"setting:{k}")
             except VaultLocked:
                 raise HTTPException(423, "Vault is locked; unlock it before changing API keys or tokens.")
             continue
