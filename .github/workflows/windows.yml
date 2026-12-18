@@ -2,7 +2,8 @@ name: Windows installer
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
+    # v1.0.0 ships the locally tested installer from the initial import.
+    tags: ['v*', '!v1.0.0']
 permissions:
   contents: read
 jobs:
@@ -61,3 +62,4 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" ColdPilot-Setup-x64.exe SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+
