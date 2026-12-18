@@ -1,0 +1,43 @@
+# ColdPilot for Windows x64
+
+[Download the Windows installer](https://github.com/Adityasharma0810/cold_mailer/releases/latest/download/ColdPilot-Setup-x64.exe) or [view releases and checksums](https://github.com/Adityasharma0810/cold_mailer/releases).
+
+Run ColdPilot-Setup-x64.exe and choose a new empty folder you can write to. Allow at least 3 GB for the application, plus space for each model and your mailbox. The unsigned installer uses portable mode. Open ColdPilot.exe in that folder to start again. Closing the main window keeps the app running. Use Quit in the tray before moving, backing up, or removing the installation. Windows must stay awake for monitoring.
+
+## First run
+
+1. Choose a passphrase of at least eight characters. Save it separately. Credentials and OAuth tokens are encrypted. The mail database, documents and logs are ordinary files. Protect the entire folder. Remember uses Windows DPAPI on this PC.
+2. Leave Dry run enabled. Review Settings for sending limits, countries, quiet hours and cloud writing. Automatic discovery is off initially. The kill switch stops outbound mail. Dry run still allows inbox checks, downloads and configured API calls.
+3. Open Models & voice. CUDA and CPU llama-server builds are included. Download a model and assign it to each slot. Qwen3.5 4B is configured for both slots by default. Use the smaller tiers for triage if memory is tight. An existing GGUF can also be imported. Search results come from Hugging Face and can include community variants. Check the source and license before use.
+4. In Models & voice, download Kokoro assets for speech output. Speak starts a recording and Stop finishes it. On first transcription, faster-whisper downloads its speech model. Press Ctrl+Alt+Space to focus the widget. Hold the shortcut to record until Space is released, or tap it to toggle recording. The first download can take several minutes. The optional Piper fallback expects bin/piper/piper.exe and a voice with its configuration under models/tts/piper.
+5. Add your persona, sender identity, supporting facts and any attachments. Use Leads to discover or add companies, then find contacts. Add reviewed leads to a campaign and generate drafts. Save edits before approving. Only enable live sending when you are ready to deliver approved messages. Verify opt-outs and suppression before activation.
+
+## Accounts and integrations
+
+- For Gmail, create a Google OAuth client with the exact redirect URI shown in Accounts. Configure the consent screen, add your account as a test user if required and allow the mail scope. Enter the client ID and secret in ColdPilot, continue in your browser and return to Accounts after connecting. The callback uses http://127.0.0.1:17850/api/oauth/gmail/callback. Keep this port free.
+- For other providers, use the IMAP and SMTP servers, ports and app password supplied by the provider. The SMTP SSL checkbox selects implicit TLS. Use the account connection test.
+- For writing, add Groq or Gemini keys from a free-tier project in Accounts, then refresh available models. Keep billing disabled at the provider. Model discovery and local quota counters cannot verify your billing plan. Local only disables cloud writing.
+- For Telegram, create a bot with BotFather and start a chat with it. Save its token under encrypted credentials and its chat ID under Notifications. For ntfy, subscribe to a long random topic in the mobile app and enter that topic under Notifications. Enable only the desired channels. These services receive alert content. Treat the ntfy topic as a secret.
+- For privacy checks, start an audit in Settings, exercise downloads and model switching, then check for leaks. The snapshot compares profile files and Run keys. Other applications may change them concurrently. Check the scanned paths and errors before interpreting results.
+
+## Source build
+
+The Windows installer workflow supports manual builds from Actions. Pushing a new version tag such as `v1.0.1` builds the app, tests the installed backend and publishes the installer with SHA256SUMS.txt.
+
+Use Windows x64, Python 3.12 and Node with npm. In PowerShell at the repository root run the following.
+
+~~~powershell
+./setup.ps1
+. ./env.ps1
+python -m pytest backend -q
+./freeze.ps1
+./package.ps1
+~~~
+
+The installer is written to release/ColdPilot-Setup-x64.exe. The standalone electron-builder staging directory omits the backend and runtime until NSIS assembles the installer. For development run npm run ui and ./ui-test.ps1 after freezing. The UI test uses a separate sample database under .cache. The public build starts with empty tables.
+
+## Scope of this build
+
+Electron and React host the FastAPI sidecar. There is no automatic startup entry, system uninstaller or shortcut. To uninstall, quit, preserve your data, then remove the application folder. Moonshine and Piper binaries are not bundled. Cloud, OAuth, speech and external discovery depend on provider access and model availability. The simulated profile test does not certify that a real Windows session makes zero writes outside the folder. Original messages, backups, earlier exports and logs should be reviewed separately when erasing personal information.
+
+

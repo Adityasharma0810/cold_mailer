@@ -1,0 +1,14 @@
+$root=$PSScriptRoot
+$env:TEMP=$env:TMP="$root\.cache\tmp"
+$env:APPDATA="$root\.cache\win\AppData"
+$env:LOCALAPPDATA="$root\.cache\win\LocalAppData"
+$env:HOME=$env:USERPROFILE="$root\.cache\win"
+$env:npm_config_cache="$root\.cache\npm"
+$env:ELECTRON_CACHE="$root\.cache\electron"
+$env:ELECTRON_BUILDER_CACHE="$root\.cache\builder"
+$env:PYINSTALLER_CONFIG_DIR="$root\.cache\pyinstaller"
+$env:PIP_CACHE_DIR="$root\.cache\pip"
+$env:XDG_CACHE_HOME="$root\.cache"
+$env:PYTHONUTF8=1
+$env:PYTHONNOUSERSITE=1
+$env:PATH="$root\.venv\Scripts;$env:PATH"

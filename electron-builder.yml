@@ -1,0 +1,15 @@
+appId: local.coldpilot.desktop
+productName: ColdPilot
+asar: false
+electronDist: node_modules/electron/dist
+directories:
+  output: release
+  buildResources: frontend
+files:
+  - desktop.cjs
+  - preload.cjs
+  - tray.png
+  - frontend/dist/**/*
+win:
+  target: dir
+  signAndEditExecutable: false

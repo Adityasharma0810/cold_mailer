@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "updated": "2026-12-18",
+  "notes": "Editable model catalog. Repositories are resolved at runtime through the Hugging Face search API; no repo names are hard-coded. Edit this file or use the Models page to add custom GGUFs. Quantization default is Q4_K_M.",
+  "quant_default": "Q4_K_M",
+  "runtime": {
+    "llama_cpp_release_api": "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest",
+    "preferred_assets": ["win-cuda-x64", "win-cpu-x64"]
+  },
+  "models": [
+    {
+      "id": "qwen3.5-0.8b", "name": "Qwen3.5 0.8B", "tier": "1B", "params_b": 0.8, "family": "Qwen3.5",
+      "search_query": "Qwen3.5 0.8B GGUF", "quant": "Q4_K_M", "role": "triage",
+      "license": "Apache-2.0", "context_length": 32768, "size_gb": 0.6, "vram_gb": 1.0, "ram_gb": 1.4,
+      "thinking": false, "tools": false, "priority": 1,
+      "notes": "Fast triage-only model. Not recommended for tool calling."
+    },
+    {
+      "id": "gemma3-270m", "name": "Gemma 3 270M", "tier": "1B", "params_b": 0.27, "family": "Gemma 3",
+      "search_query": "gemma-3-270m GGUF", "quant": "Q4_K_M", "role": "triage-alt",
+      "license": "Gemma Terms of Use", "context_length": 32768, "size_gb": 0.25, "vram_gb": 0.5, "ram_gb": 0.8,
+      "thinking": false, "tools": false, "priority": 3,
+      "notes": "Ultra-light triage alternative for CPU-only machines."
+    },
+    {
+      "id": "qwen3.5-2b", "name": "Qwen3.5 2B", "tier": "2B", "params_b": 2.0, "family": "Qwen3.5",
+      "search_query": "Qwen3.5 2B GGUF", "quant": "Q4_K_M", "role": "triage-default",
+      "license": "Apache-2.0", "context_length": 32768, "size_gb": 1.4, "vram_gb": 1.8, "ram_gb": 2.6,
+      "thinking": true, "tools": true, "priority": 1,
+      "notes": "Default always-on triage slot. Keep thinking off for inbox speed."
+    },
+    {
+      "id": "gemma4-e2b", "name": "Gemma 4 E2B", "tier": "2B", "params_b": 2.0, "family": "Gemma 4",
+      "search_query": "Gemma 4 E2B GGUF", "quant": "Q4_K_M", "role": "triage-alt",
+      "license": "Gemma Terms of Use", "context_length": 32768, "size_gb": 1.6, "vram_gb": 2.0, "ram_gb": 2.8,
+      "thinking": false, "tools": true, "priority": 2,
+      "notes": "Alternative 2B tier model."
+    },
+    {
+      "id": "qwen3-1.7b", "name": "Qwen3 1.7B", "tier": "2B", "params_b": 1.7, "family": "Qwen3",
+      "search_query": "Qwen3 1.7B GGUF", "quant": "Q4_K_M", "role": "triage-alt",
+      "license": "Apache-2.0", "context_length": 32768, "size_gb": 1.2, "vram_gb": 1.6, "ram_gb": 2.2,
+      "thinking": true, "tools": true, "priority": 3,
+      "notes": "Proven alternative with thinking mode and tool calling."
+    },
+    {
+      "id": "granite4.2-3b", "name": "Granite 4.2 3B", "tier": "3B", "params_b": 3.0, "family": "Granite 4.2",
+      "search_query": "Granite 4.2 3B GGUF", "quant": "Q4_K_M", "role": "balanced",
+      "license": "Apache-2.0", "context_length": 131072, "size_gb": 2.1, "vram_gb": 2.8, "ram_gb": 3.6,
+      "thinking": false, "tools": true, "priority": 1,
+      "notes": "Primary 3B tier. Minimum recommended size for reliable assistant tool calling."
+    },
+    {
+      "id": "smollm3-3b", "name": "SmolLM3 3B", "tier": "3B", "params_b": 3.0, "family": "SmolLM3",
+      "search_query": "SmolLM3 3B GGUF", "quant": "Q4_K_M", "role": "balanced",
+      "license": "Apache-2.0", "context_length": 65536, "size_gb": 2.1, "vram_gb": 2.8, "ram_gb": 3.6,
+      "thinking": true, "tools": true, "priority": 2,
+      "notes": "Good multilingual choice for mail in several languages."
+    },
+    {
+      "id": "ministral3-3b", "name": "Ministral 3 3B", "tier": "3B", "params_b": 3.0, "family": "Ministral 3",
+      "search_query": "Ministral 3 3B GGUF", "quant": "Q4_K_M", "role": "balanced",
+      "license": "See model card", "context_length": 32768, "size_gb": 2.1, "vram_gb": 2.8, "ram_gb": 3.6,
+      "thinking": false, "tools": true, "priority": 3,
+      "notes": "Alternative 3B model. Check the license on its model card before commercial use."
+    },
+    {
+      "id": "qwen3.5-4b", "name": "Qwen3.5 4B", "tier": "4B", "params_b": 4.0, "family": "Qwen3.5",
+      "search_query": "Qwen3.5 4B GGUF", "quant": "Q4_K_M", "role": "assistant-default",
+      "license": "Apache-2.0", "context_length": 32768, "size_gb": 2.8, "vram_gb": 3.6, "ram_gb": 4.6,
+      "thinking": true, "tools": true, "priority": 1,
+      "notes": "Default on RTX 4050 6 GB laptops. Fits alongside the 2B triage model."
+    },
+    {
+      "id": "phi4-mini-3.8b", "name": "Phi-4-mini 3.8B", "tier": "4B", "params_b": 3.8, "family": "Phi-4",
+      "search_query": "Phi-4-mini-instruct GGUF", "quant": "Q4_K_M", "role": "assistant-alt",
+      "license": "MIT", "context_length": 131072, "size_gb": 2.5, "vram_gb": 3.3, "ram_gb": 4.2,
+      "thinking": false, "tools": true, "priority": 2,
+      "notes": "Strong instruction following and function calling for its size."
+    },
+    {
+      "id": "gemma4-e4b", "name": "Gemma 4 E4B", "tier": "4B", "params_b": 4.0, "family": "Gemma 4",
+      "search_query": "Gemma 4 E4B GGUF", "quant": "Q4_K_M", "role": "assistant-alt",
+      "license": "Gemma Terms of Use", "context_length": 32768, "size_gb": 3.1, "vram_gb": 4.0, "ram_gb": 5.0,
+      "thinking": false, "tools": true, "priority": 3,
+      "notes": "Alternative 4B tier model."
+    }
+  ]
+}
