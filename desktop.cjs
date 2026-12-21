@@ -92,7 +92,7 @@ function openWindow(small = false) {
     alwaysOnTop: small,
     skipTaskbar: small,
     show: false,
-    backgroundColor: small ? "#091422" : "#f6f7fb",
+    backgroundColor: small ? "#100f10" : "#f6f7fb",
     webPreferences: {
       backgroundThrottling: false,
       autoplayPolicy: small

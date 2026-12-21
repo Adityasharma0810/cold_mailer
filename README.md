@@ -14,6 +14,8 @@ Run ColdPilot-Setup-x64.exe and choose a new empty folder you can write to. Allo
 
 ## JARVIS reply alerts
 
+The widget displays a rotating amber sphere built from six layers of 3D light trails. Its tilt, direction and speed vary continuously. Click the sphere to switch between large and compact views. The minus button collapses the widget to a spinning orb. Click it to reopen the widget. During an announcement the light trails brighten and spin faster.
+
 Open the widget and press **Preview** to hear the British English voice. The speaker button mutes or enables automatic reply announcements. New installations start with voice on. Existing settings are preserved. Control the volume in Models & voice and set quiet hours in Settings.
 
 When the app is running and unlocked, JARVIS announces new human replies to messages sent from the same account in ColdPilot. This also works with the widget collapsed or hidden. Replies that arrive together share one announcement. Open **Latest reply** to read the conversation. Mail arrives on the next mailbox check. Quiet hours silence even VIP announcements. Already read messages, old mail on initial sync, automated responses and unrelated inbox alerts stay silent.

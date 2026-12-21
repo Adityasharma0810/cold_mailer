@@ -36,7 +36,10 @@ import {
   Play,
   Minus,
   PanelRight,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
+import { startOrb } from "./orb";
 import replyClip from "./reply.wav";
 import repliesClip from "./replies.wav";
 import "./style.css";
@@ -1681,8 +1684,24 @@ function Notifications() {
   }, [w, s]);
   return null;
 }
-function Jarvis({ voice, collapsed }) {
+function Orb({ small = false, speaking = false }) {
+  const canvas = ref(null),
+    active = ref(false);
+  active.current = speaking;
+  effect(() => startOrb(canvas.current, small, () => active.current), [small]);
+  return (
+    <canvas
+      ref={canvas}
+      className="orb"
+      width={300}
+      height={300}
+      aria-hidden="true"
+    />
+  );
+}
+function Jarvis({ voice, collapsed, expand }) {
   const [playing, setPlaying] = state(false),
+    [compact, setCompact] = state(false),
     [saving, save] = state(false),
     player = ref(null),
     fetching = ref(false),
@@ -1757,14 +1776,30 @@ function Jarvis({ voice, collapsed }) {
         : voice.quiet
           ? "Quiet hours"
           : "Reply alerts on";
-  return (
-    <div className="jarvis" hidden={collapsed}>
-      <div
-        className={"voice-emblem" + (playing ? " speaking" : "")}
-        aria-hidden="true"
+  if (collapsed)
+    return (
+      <button
+        className="bubble-orb"
+        aria-label="Expand JARVIS"
+        onClick={expand}
       >
-        <AudioLines />
-      </div>
+        <Orb small speaking={playing} />
+      </button>
+    );
+  return (
+    <div
+      className={
+        "jarvis" + (compact ? " compact" : "") + (playing ? " speaking" : "")
+      }
+    >
+      <button
+        className="orb-stage"
+        aria-label={compact ? "Enlarge orb" : "Minimize orb"}
+        onClick={() => setCompact(!compact)}
+      >
+        <Orb speaking={playing} />
+        {compact ? <Maximize2 /> : <Minimize2 />}
+      </button>
       <div className="voice-info">
         <strong>JARVIS</strong>
         <span className={enabled.current ? "online" : ""} role="status">
@@ -1804,13 +1839,8 @@ function Widget() {
         "widget " + (w?.flash ? "flash " : "") + (bubble ? "collapsed" : "")
       }
     >
-      <div className="row drag">
-        {bubble && (
-          <button aria-label="Expand JARVIS" onClick={toggle}>
-            <AudioLines />
-          </button>
-        )}
-        {!bubble && (
+      {!bubble && (
+        <div className="row drag">
           <>
             <b>
               <Send /> ColdPilot
@@ -1837,9 +1867,9 @@ function Widget() {
               <PanelRightOpen />
             </button>
           </>
-        )}
-      </div>
-      <Jarvis voice={w?.jarvis} collapsed={bubble} />
+        </div>
+      )}
+      <Jarvis voice={w?.jarvis} collapsed={bubble} expand={toggle} />
       <div hidden={bubble}>
         <div className="voice-stats">
           <span title="Today">

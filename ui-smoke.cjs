@@ -23,11 +23,57 @@ app.on("browser-window-created", (_, w) => {
         'if(document.querySelector("[name=passphrase]")){document.querySelector("[name=passphrase]").value="isolated-pilot-tests";document.querySelector("form").requestSubmit()}',
       );
       await sleep(2100);
-      const widget = BrowserWindow.getAllWindows().find(
+      const widgetWindow = BrowserWindow.getAllWindows().find(
         (win) => win !== w,
-      ).webContents;
+      );
+      const widget = widgetWindow.webContents;
       widget.setAudioMuted(true);
+      // A never-shown native window can suspend animation frames between paints.
+      widgetWindow.showInactive();
       const runWidget = (code) => widget.executeJavaScript(code);
+      async function checkOrb(mode) {
+        await sleep(220);
+        report(
+          mode,
+          await runWidget(
+            "JSON.stringify([document.visibilityState,innerWidth,document.querySelector('canvas.orb').width])",
+          ),
+        );
+        const frame = () =>
+          runWidget("document.querySelector('canvas.orb').toDataURL()");
+        const before = await frame();
+        await sleep(430);
+        const after = await frame();
+        if (Math.min(before.length, after.length) < 1000 || before === after)
+          throw Error(
+            "No 3D motion in " +
+              mode +
+              " (" +
+              before.length +
+              ", " +
+              after.length +
+              ")",
+          );
+        report("Orb motion passed", mode);
+      }
+      await checkOrb("expanded widget");
+      await runWidget(
+        "document.querySelector('[aria-label=\"Minimize orb\"]').click()",
+      );
+      await checkOrb("compact widget");
+      await runWidget(
+        "document.querySelector('[aria-label=\"Enlarge orb\"]').click()",
+      );
+      // A prior interrupted run may still have a demo notice playing.
+      for (let retry = 0; retry < 24; retry++) {
+        if (
+          await runWidget(
+            "!!document.querySelector('[aria-label=\"Preview reply voice\"]')",
+          )
+        )
+          break;
+        await sleep(200);
+      }
       await runWidget(`
         window.clipEvents = [];
         const playClip = HTMLMediaElement.prototype.play;
@@ -42,27 +88,37 @@ app.on("browser-window-created", (_, w) => {
         throw Error("Preview failed");
       const toggle =
         "document.querySelector('[aria-label=\"Spoken reply alerts\"]')";
+
+      async function checkVoice(on) {
+        const label = on ? "Reply alerts on" : "Voice muted";
+        for (let attempt = 0; attempt < 30; attempt++) {
+          if (
+            await runWidget(
+              'document.body.innerText.includes("' +
+                label +
+                '") && !' +
+                toggle +
+                ".disabled",
+            )
+          )
+            return;
+          await sleep(200);
+        }
+        throw Error("Widget failed to show " + label);
+      }
       if (await runWidget(toggle + '.getAttribute("aria-pressed")==="false"')) {
         await runWidget(toggle + ".click()");
-        await sleep(600);
       }
+      await checkVoice(true);
       await sleep(300);
       fs.writeFileSync(
         ".cache/jarvis.png",
         (await widget.capturePage()).toPNG(),
       );
       await runWidget(toggle + ".click()");
-      await sleep(600);
-      if (!(await runWidget('document.body.innerText.includes("Voice muted")')))
-        throw Error("Mute failed");
+      await checkVoice(false);
       await runWidget(toggle + ".click()");
-      await sleep(600);
-      if (
-        !(await runWidget(
-          'document.body.innerText.includes("Reply alerts on")',
-        ))
-      )
-        throw Error("Unmute failed");
+      await checkVoice(true);
       // Insert two test notices into the isolated demo profile, with no SMTP or IMAP activity.
       require("child_process").execFileSync(
         ".venv/Scripts/python.exe",
@@ -81,7 +137,13 @@ with sqlite3.connect(".cache/ui-test/data/coldpilot.db") as c:
       await runWidget(
         "document.querySelector('[aria-label=\"Collapse widget\"]').click()",
       );
-      await sleep(8500);
+      await sleep(900);
+      await checkOrb("collapsed widget");
+      fs.writeFileSync(
+        ".cache/bubble.png",
+        (await widget.capturePage()).toPNG(),
+      );
+      await sleep(7700);
       await runWidget(
         "document.querySelector('[aria-label=\"Expand JARVIS\"]').click()",
       );
@@ -92,6 +154,7 @@ with sqlite3.connect(".cache/ui-test/data/coldpilot.db") as c:
       )
         throw Error("Grouped announcement failed");
       report("JARVIS preview, mute and collapsed reply playback passed");
+      widgetWindow.hide();
       for (let i = 0; i < 14; i++) {
         await js(
           'document.querySelectorAll("aside button")[' + i + "].click()",
