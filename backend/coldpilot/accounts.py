@@ -1,8 +1,10 @@
 """Sender accounts: generic IMAP/SMTP with app passwords, Gmail via OAuth, daily caps & warm-up."""
 from __future__ import annotations
 
-import base64
 import datetime as _dt
+import imaplib
+import smtplib
+import ssl
 import json
 import re
 import threading
@@ -45,7 +47,7 @@ def account_public(row: dict[str, Any], now: _dt.datetime | None = None) -> dict
     a = dict(row)
     a.pop("secret_ref", None)
     a["smtp_security"] = SMTP_SECURITY.get(int(a.get("smtp_ssl") or 0), "starttls")
-    a["has_secret"] = bool(a.get("secret_ref"))
+    a["has_secret"] = bool(row.get("secret_ref"))
     a["daily_cap"] = int(a.get("daily_cap") or 30)
     a["warmup_enabled"] = bool(a.get("warmup_enabled"))
     a["cap_today"] = effective_daily_cap(row, now)
@@ -101,6 +103,39 @@ def increment_stat(account_id: str, field_name: str, amount: int = 1, day: str |
 
 def _data_paths() -> tuple[str, int, int, str, int, int]:
     return ("", 993, 1, "", 587, 0)
+
+
+def connect_personal_gmail(email: str, app_password: str) -> dict[str, Any]:
+    """Check both logins over verified TLS before storing a personal Gmail account."""
+    email = email.strip().lower()
+    password = "".join(app_password.split())
+    if not EMAIL_RE.fullmatch(email) or email.split("@")[-1] not in {"gmail.com", "googlemail.com"}:
+        raise ValueError("Use your full personal Gmail address.")
+    if not re.fullmatch(r"[a-zA-Z0-9]{16}", password):
+        raise ValueError("Enter the 16-character app password created by Google. Never enter your normal password.")
+    if not VAULT.unlocked:
+        raise VaultLocked("Unlock your vault before connecting Gmail.")
+    with db() as conn:
+        if one(conn, "SELECT id FROM accounts WHERE lower(email)=?", (email,)):
+            raise ValueError("This address is already saved. Use Test connection on the existing account.")
+    context = ssl.create_default_context()
+    stage = "IMAP"
+    try:
+        with imaplib.IMAP4_SSL("imap.gmail.com", 993, ssl_context=context, timeout=20) as inbox:
+            inbox.login(email, password)
+        stage = "SMTP"
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=context, timeout=20) as smtp:
+            smtp.login(email, password)
+    except (imaplib.IMAP4.error, smtplib.SMTPAuthenticationError):
+        raise ValueError(f"Gmail rejected the {stage} login. Check the Gmail address and generate a new app password for that same account.") from None
+    except OSError:
+        raise ValueError(f"Could not reach Gmail over a secure {stage} connection. Check your network and retry.") from None
+    account = create_imap_account({"email": email, "password": password, "imap_host": "imap.gmail.com",
+                                   "imap_port": 993, "imap_ssl": True, "smtp_host": "smtp.gmail.com",
+                                   "smtp_port": 465, "smtp_ssl": True})
+    with db() as conn:
+        conn.execute("UPDATE accounts SET status='connected' WHERE id=?", (account["id"],))
+    return {**account, "status": "connected"}
 
 
 def create_imap_account(payload: dict[str, Any]) -> dict[str, Any]:
@@ -200,6 +235,8 @@ def start_gmail_oauth(client_id: str, client_secret: str) -> dict[str, str]:
     client_secret = (client_secret or "").strip()
     if not client_id or not client_secret:
         raise ValueError("Google OAuth Client ID and Client Secret are required")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.apps\.googleusercontent\.com", client_id):
+        raise ValueError("Enter the OAuth client ID from Google Cloud. It ends in .apps.googleusercontent.com.")
     if not VAULT.unlocked:
         raise VaultLocked("Unlock the secrets vault first")
     import secrets
@@ -208,16 +245,14 @@ def start_gmail_oauth(client_id: str, client_secret: str) -> dict[str, str]:
     VAULT.set(f"gmail_oauth:{state}", {"client_id": client_id, "client_secret": client_secret, "created_at": utcnow()})
     params = {
         "client_id": client_id, "redirect_uri": GMAIL_REDIRECT_URI, "response_type": "code",
-        "scope": GMAIL_SCOPES, "access_type": "offline", "prompt": "consent", "include_granted_scopes": "true", "state": state,
+        "scope": GMAIL_SCOPES, "access_type": "offline", "prompt": "select_account consent", "state": state,
     }
     return {"auth_url": f"{GMAIL_AUTH_URL}?{urllib.parse.urlencode(params)}", "redirect_uri": GMAIL_REDIRECT_URI, "state": state}
 
 
 def handle_gmail_callback(code: str | None, state: str | None, error: str | None = None) -> dict[str, Any]:
-    if error:
-        raise ValueError(f"Google OAuth was denied: {error}")
-    if not code or not state:
-        raise ValueError("Missing authorization code or state")
+    if not state or (not code and not error):
+        raise ValueError("This is the return address for Google. Start in ColdPilot under Accounts → Continue to Google and keep the app open until sign-in finishes.")
     pending = VAULT.get(f"gmail_oauth:{state}")
     if not isinstance(pending, dict):
         raise ValueError("Unknown or expired OAuth state; start the Gmail connection again")
@@ -225,21 +260,33 @@ def handle_gmail_callback(code: str | None, state: str | None, error: str | None
         VAULT.delete(f"gmail_oauth:{state}")
     except VaultError:
         pass
+    if error:
+        guidance = {
+            "access_denied": "Google access was denied. If your Google Cloud project is in Testing, add this Gmail address under Audience → Test users. Retry with that account.",
+            "admin_policy_enforced": "Your organization restricts this app. Contact your Google Workspace administrator.",
+            "org_internal": "This Google Cloud project only accepts users in its organization. Check the project's Audience.",
+            "redirect_uri_mismatch": "Register the exact redirect address shown in ColdPilot for your Google web client.",
+        }
+        raise ValueError(guidance.get(error, "Google did not authorize this client. Check the app's audience and Gmail permissions in Google Cloud."))
+    if not code:
+        raise ValueError("Google did not return an authorization code. Restart sign-in from ColdPilot.")
     client = _client()
     resp = client.post(GMAIL_TOKEN_URL, data={
         "code": code, "client_id": pending["client_id"], "client_secret": pending["client_secret"],
         "redirect_uri": GMAIL_REDIRECT_URI, "grant_type": "authorization_code",
     })
     if resp.status_code >= 400:
-        raise ValueError(f"Google token exchange failed: {resp.text[:300]}")
+        raise ValueError("Google could not exchange the sign-in code. Verify your client ID, secret and registered redirect address, then start a fresh sign-in.")
     tok = resp.json()
     access = tok.get("access_token")
     refresh = tok.get("refresh_token")
     if not access:
         raise ValueError("Google did not return an access token")
+    if tok.get("scope") and "https://mail.google.com/" not in tok["scope"].split():
+        raise ValueError("Gmail access was not granted. The inbox and sending features need the Gmail mail permission.")
     user = client.get(GMAIL_USERINFO_URL, headers={"Authorization": f"Bearer {access}"})
     if user.status_code >= 400:
-        raise ValueError(f"Could not read Google account profile: {user.text[:200]}")
+        raise ValueError("Google did not return your account profile. Check the email permission and sign in again.")
     prof = user.json()
     email = str(prof.get("email") or "").strip().lower()
     if not EMAIL_RE.match(email):
@@ -308,4 +355,12 @@ def gmail_access_token(account: dict[str, Any]) -> str:
 
 
 def xoauth2_string(email: str, access_token: str) -> str:
-    return base64.b64encode(f"user={email}\x01auth=Bearer {access_token}\x01\x01".encode("utf-8")).decode("ascii")
+    # Both imaplib.authenticate and smtplib.auth perform the Base64 encoding.
+    return f"user={email}\x01auth=Bearer {access_token}\x01\x01"
+
+
+def gmail_smtp_login(smtp: smtplib.SMTP, account: dict[str, Any]) -> None:
+    auth = xoauth2_string(account.get("username") or account["email"], gmail_access_token(account))
+    status, _ = smtp.auth("XOAUTH2", lambda challenge=None: auth if challenge is None else "")
+    if status not in (235, 503):
+        raise smtplib.SMTPAuthenticationError(status, b"Gmail SMTP authorization failed")

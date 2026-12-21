@@ -849,6 +849,117 @@ function Persona() {
     </Box>
   );
 }
+function GmailSetup({ redirect }) {
+  const [passwordMode, setPasswordMode] = state(false);
+  const [message, setMessage] = state("");
+  return (
+    <Box name="Connect Gmail">
+      <p>
+        Connecting starts inbox monitoring. ColdPilot downloads unread messages
+        and marks them as read in Gmail, even in dry run.
+      </p>
+      <div className="actions">
+        <button
+          className={!passwordMode ? "primary" : ""}
+          onClick={() => {
+            setPasswordMode(false);
+            setMessage("");
+          }}
+        >
+          Google sign-in
+        </button>
+        <button
+          className={passwordMode ? "primary" : ""}
+          onClick={() => {
+            setPasswordMode(true);
+            setMessage("");
+          }}
+        >
+          App password
+        </button>
+      </div>
+      {passwordMode ? (
+        <>
+          <p>
+            For personal Gmail accounts with 2-Step Verification. Use this
+            option only if Google offers App passwords for your account.
+          </p>
+          <button onClick={() => control("google-settings", "passwords")}>
+            Open Google App passwords <ArrowRight />
+          </button>
+          <p>
+            Create an app password named ColdPilot. Enter the 16 characters
+            below. Never enter your regular Google password.
+          </p>
+          <Form
+            key="gmail-password"
+            path="accounts/gmail/app-password"
+            fields={{ email: "email", app_password: "password" }}
+            submit="Check and connect Gmail"
+            done={() =>
+              setMessage(
+                "Gmail connected. Both incoming and outgoing logins passed.",
+              )
+            }
+          />
+          <small>
+            Checks IMAP and SMTP over TLS without sending email. Successful
+            sign-in saves the app password in your encrypted vault and enables
+            inbox monitoring.
+          </small>
+        </>
+      ) : (
+        <>
+          <p>
+            Use your own Google Cloud OAuth client. ColdPilot needs Gmail access
+            to read replies and send approved mail.
+          </p>
+          <details>
+            <summary>
+              Google blocked access or says the app is in testing
+            </summary>
+            <p>
+              For a personal test project, select External under Audience and
+              add your Gmail address to Test users. Use that account when
+              signing in. Check that Data Access includes
+              https://mail.google.com/.
+            </p>
+            <div className="actions">
+              <button onClick={() => control("google-settings", "audience")}>
+                Audience
+              </button>
+              <button onClick={() => control("google-settings", "clients")}>
+                OAuth clients
+              </button>
+            </div>
+            <p>
+              If Google blocks the app, stop the sign-in and check the project
+              with its owner. Keep your account protections on.
+            </p>
+          </details>
+          <p>
+            For a Web client, register this exact redirect URI. Google opens it
+            automatically after sign-in.
+          </p>
+          <code>{redirect}</code>
+          <Form
+            key="gmail-oauth"
+            path="oauth/gmail/start"
+            fields={{ client_id: "", client_secret: "password" }}
+            submit="Continue to Google"
+            done={(v) => {
+              control("oauth", v.auth_url);
+              setMessage(
+                "Finish in your browser and keep ColdPilot open. Your account will appear above after approval.",
+              );
+            }}
+          />
+        </>
+      )}
+      {message && <p role="status">{message}</p>}
+    </Box>
+  );
+}
 function Accounts() {
   const data = use("accounts", 12000),
     c = use("cloud/status", 20000),
@@ -887,16 +998,7 @@ function Accounts() {
         {test && <pre>{JSON.stringify(test, null, 2)}</pre>}
       </Box>
       <div className="pair">
-        <Box name="Connect Gmail">
-          <p>Use your OAuth client and register this redirect address</p>
-          <code>{data?.gmail_redirect_uri}</code>
-          <Form
-            path="oauth/gmail/start"
-            fields={{ client_id: "", client_secret: "password" }}
-            submit="Continue to Google"
-            done={(v) => control("oauth", v.auth_url)}
-          />
-        </Box>
+        <GmailSetup redirect={data?.gmail_redirect_uri} />
         <Box name="Writing providers">
           <Form
             path="cloud/keys"

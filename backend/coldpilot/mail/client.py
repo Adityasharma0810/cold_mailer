@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import imaplib
+import ssl
 import socket
 import time
 from typing import Any
@@ -29,7 +30,7 @@ class MailClient:
             raise MailClientError("Account has no IMAP host configured")
         try:
             if int(a.get("imap_ssl") or 0):
-                conn: imaplib.IMAP4 = imaplib.IMAP4_SSL(host, port, timeout=self.timeout)
+                conn: imaplib.IMAP4 = imaplib.IMAP4_SSL(host, port, timeout=self.timeout, ssl_context=ssl.create_default_context())
             else:
                 conn = imaplib.IMAP4(host, port, timeout=self.timeout)
         except (OSError, imaplib.IMAP4.error) as exc:
@@ -38,7 +39,7 @@ class MailClient:
             if a.get("provider") == "gmail":
                 token = gmail_access_token(a)
                 auth = xoauth2_string(a.get("username") or a["email"], token)
-                typ, data = conn.authenticate("XOAUTH2", lambda _challenge=None: auth.encode("utf-8"))
+                typ, data = conn.authenticate("XOAUTH2", lambda challenge: b"" if challenge else auth.encode("utf-8"))
                 if typ != "OK":
                     raise MailClientError(f"Gmail IMAP XOAUTH2 authentication failed: {data}")
             else:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import smtplib
+import ssl
 from typing import Any
 
 from fastapi import APIRouter, Body, HTTPException, Query
@@ -84,17 +85,16 @@ def accounts_test(account_id: str) -> dict[str, Any]:
         if row.get("smtp_host"):
             host, port = row["smtp_host"], int(row.get("smtp_port") or 587)
             if as_bool(row.get("smtp_ssl")):
-                s: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=15)
+                s: smtplib.SMTP = smtplib.SMTP_SSL(host, port, timeout=15, context=ssl.create_default_context())
             else:
                 s = smtplib.SMTP(host, port, timeout=15)
             try:
                 s.ehlo()
-                if not as_bool(row.get("smtp_ssl")) and s.has_extn("starttls"):
-                    s.starttls()
+                if not as_bool(row.get("smtp_ssl")):
+                    s.starttls(context=ssl.create_default_context())
                     s.ehlo()
                 if row.get("provider") == "gmail":
-                    s.ehlo()
-                    s.docmd("AUTH", "XOAUTH2 " + acct.xoauth2_string(row["email"], acct.gmail_access_token(row)))
+                    acct.gmail_smtp_login(s, row)
                     out["smtp"] = {"ok": True, "detail": "SMTP XOAUTH2 ok"}
                 else:
                     s.login(row.get("username") or row["email"], acct.account_secret(row))
@@ -117,6 +117,13 @@ def accounts_test(account_id: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- Gmail OAuth
+@router.post("/api/accounts/gmail/app-password")
+def gmail_app_password(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    require_unlocked()
+    account = acct.connect_personal_gmail(str(payload.get("email") or ""), str(payload.get("app_password") or ""))
+    return {"account": account}
+
+
 @router.post("/api/oauth/gmail/start")
 def gmail_start(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     payload = ensure_dict(payload)

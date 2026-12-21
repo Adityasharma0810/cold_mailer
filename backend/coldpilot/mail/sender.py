@@ -7,7 +7,7 @@ import ssl
 import time
 from typing import Any
 
-from ..accounts import account_secret, effective_daily_cap, gmail_access_token, sent_today, increment_stat, xoauth2_string
+from ..accounts import account_secret, effective_daily_cap, gmail_smtp_login, sent_today, increment_stat
 from ..config import get_paths
 from ..db import get_all_settings, log_app
 from ..mail.mime import EMAIL_RE, build_message, choose_attachment_mime, normalize_message_id
@@ -153,13 +153,13 @@ def _send_via_smtp(account: dict[str, Any], raw: bytes, to_email: str, smtp_clie
     try:
         if own:
             smtp.ehlo()
-        if security == 0 and smtp.has_extn("starttls"):
+        if security == 0 and not smtp.has_extn("starttls"):
+            raise smtplib.SMTPNotSupportedError("SMTP server does not support the required STARTTLS connection")
+        if security == 0:
             smtp.starttls(context=ssl.create_default_context())
             smtp.ehlo()
         if account.get("provider") == "gmail":
-            token = gmail_access_token(account)
-            auth = xoauth2_string(account.get("username") or account["email"], token)
-            smtp.auth("XOAUTH2", lambda challenge=None: auth)
+            gmail_smtp_login(smtp, account)
         else:
             smtp.login(account.get("username") or account["email"], account_secret(account))
         smtp.sendmail(account["email"], [to_email], raw)

@@ -262,7 +262,7 @@ class FakeIMAP:
     instances: list["FakeIMAP"] = []
     messages: dict[bytes, bytes] = {}
 
-    def __init__(self, host, port, timeout=None):
+    def __init__(self, host, port, timeout=None, ssl_context=None):
         self.host, self.port = host, port
         self.logged_in = None
         self.selected = None

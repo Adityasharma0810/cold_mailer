@@ -283,6 +283,14 @@ else {
       }
       if (action === "collapse")
         widget.setSize(...(arg ? [70, 70] : [392, 600]));
+      if (action === "google-settings") {
+        const pages = new Map([
+          ["passwords", "https://myaccount.google.com/apppasswords"],
+          ["audience", "https://console.cloud.google.com/auth/audience"],
+          ["clients", "https://console.cloud.google.com/auth/clients"],
+        ]);
+        if (pages.has(arg)) shell.openExternal(pages.get(arg));
+      }
       if (
         action === "oauth" &&
         new URL(arg).origin === "https://accounts.google.com"
