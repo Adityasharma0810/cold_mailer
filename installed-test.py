@@ -49,6 +49,20 @@ with subprocess.Popen([root/'resources/pilot/pilot.exe'],cwd=root,env=env,stdin=
                 r=c.post('/api/models/test',json={'model_path':str(target)})
                 print('Inference',r.status_code,r.text[:180],flush=True)
                 r.raise_for_status()
+            assert not (root/'windows-links.txt').exists()
+            assert c.get('/api/data-folder/status').raise_for_status().json()['windows_links']==[]
+            assert c.get('/api/settings').raise_for_status().json()['auto_reply_categories']==[]
+            voices=c.get('/api/voice/status').raise_for_status().json()
+            assert all(e['installed'] for e in voices['stt']['engines']),voices
+            speech=project/'.cache/speech-102/models'
+            if (speech/'tts/piper/en_US-lessac-medium.onnx').exists() and (speech/'stt/moonshine/cached_decode.int8.onnx').exists():
+                for folder in ('tts/piper','stt/moonshine'):
+                    shutil.copytree(speech/folder,root/'models'/folder,dirs_exist_ok=True)
+                wav=c.post('/api/voice/tts',json={'text':'Hello there. This is a test of the local voice assistant.'}).raise_for_status()
+                assert wav.headers['X-TTS-Engine']=='piper' and wav.content.startswith(b'RIFF')
+                transcript=c.post('/api/voice/transcribe',files={'file':('voice.wav',wav.content)},data={'engine':'moonshine'}).raise_for_status().json()
+                print('Piper and Moonshine',transcript['text'],flush=True)
+                assert 'voice' in transcript['text'].lower() and transcript['engine']=='moonshine'
             voice=project/'.cache/voice-test/models/tts/kokoro'
             if (voice/'voices-v1.0.bin').exists():
                 shutil.copytree(voice,root/'models/tts/kokoro',dirs_exist_ok=True)

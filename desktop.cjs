@@ -25,6 +25,11 @@ function envName() {
   return process.env.COLDPILOT_SMOKE ? ".cache/ui-test" : ".runtime";
 }
 const pointer = path.join(backend, "coldpilot-root.json");
+const links = path.join(base, "windows-links.txt");
+const installedLinks =
+  app.isPackaged && fs.existsSync(links)
+    ? fs.readFileSync(links, "utf16le").split(/\r?\n/).filter(Boolean)
+    : [];
 if (fs.existsSync(pointer))
   root = JSON.parse(fs.readFileSync(pointer, "utf8")).root;
 const dir = (s) => {
@@ -123,6 +128,7 @@ function launch() {
       ...env,
       OPENBLAS_NUM_THREADS: "1",
       COLD_PILOT_ROOT: root,
+      COLDPILOT_WINDOWS_LINKS: JSON.stringify(installedLinks),
       COLD_PILOT_FRONTEND_DIR: path.join(__dirname, "frontend", "dist"),
       COLDPILOT_SESSION: token,
       BACKEND_PORT: "17850",
@@ -283,4 +289,3 @@ else {
     launch();
   });
 }
-

@@ -39,6 +39,11 @@ EXTRA_DEFAULTS: dict[str, Any] = {"ntfy_server": "https://ntfy.sh", "auto_discov
 
 
 def _validate_setting(key: str, value: Any) -> Any:
+    if key == "auto_reply_categories":
+        from .campaigns import AUTO_REPLY_CATEGORIES
+        if not isinstance(value, list) or any(not isinstance(v, str) or v not in AUTO_REPLY_CATEGORIES for v in value):
+            raise ValueError("Choose only interested, question or meeting_request for automatic replies")
+        return list(dict.fromkeys(value))
     if key in EXTRA_DEFAULTS:
         if isinstance(EXTRA_DEFAULTS[key], bool):
             return as_bool(value)
@@ -219,6 +224,7 @@ def vault_auto_unlock() -> dict[str, Any]:
 @router.get("/api/settings")
 def settings_get() -> dict[str, Any]:
     s = get_all_settings()
+    s["portable_mode"] = not json.loads(os.environ.get("COLDPILOT_WINDOWS_LINKS", "[]"))
     s.pop("assistant_pending", None)
     return s
 
@@ -390,7 +396,8 @@ SKIP_TOP = {"tmp", "webview2", "cache"}
 def data_folder_status() -> dict[str, Any]:
     p = get_paths()
     pending = read_json(p.config / "old_root_cleanup.json", None)
-    return {"root": str(p.root), "pointer_file": str(pointer_file()), "pointer_root": str(read_root_pointer()) if read_root_pointer() else None,
+    return {"root": str(p.root), "windows_links": json.loads(os.environ.get("COLDPILOT_WINDOWS_LINKS", "[]")),
+            "pointer_file": str(pointer_file()), "pointer_root": str(read_root_pointer()) if read_root_pointer() else None,
             "pending_old_root": (pending or {}).get("old_root") if isinstance(pending, dict) else None, "moving": _MOVE_STATE["running"], "result": _MOVE_STATE["result"]}
 
 

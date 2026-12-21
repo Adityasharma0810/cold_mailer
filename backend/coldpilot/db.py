@@ -176,6 +176,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "onboarding_complete": False,
     "portable_mode": True,
     "dry_run": True,
+    "auto_reply_categories": [],
     "kill_switch": False,
     "warmup_ramp": True,
     "send_window_start": 8,
@@ -308,6 +309,8 @@ def _relocate_paths(conn: sqlite3.Connection) -> None:
 def _migrate(conn: sqlite3.Connection) -> None:
     """Additive migrations for databases created by earlier builds."""
     wanted = {
+        "drafts": {"approved_by": "TEXT", "reply_source_id": "TEXT", "approved_email": "TEXT",
+                   "include_files": "INTEGER DEFAULT 0"},
         "alerts": {"spoken_path": "TEXT", "context": "TEXT", "snoozed_until": "TEXT"},
         "messages": {"raw_path": "TEXT"},
         "leads": {"contacted_at": "TEXT"},

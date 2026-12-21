@@ -172,8 +172,8 @@ def test_send_approved_requires_the_explicit_word_confirm():
     with db() as conn:
         draft = one(conn, "SELECT * FROM drafts WHERE status IN ('pending','approved') ORDER BY created_at ASC LIMIT 1")
     assert draft is not None
-    with db() as conn:
-        conn.execute("UPDATE drafts SET status='approved' WHERE id=?", (draft["id"],))
+    from coldpilot.campaigns import approve_draft
+    approve_draft(draft["id"])
     try:
         r = answer("send the approved draft", use_llm=False)
         assert r["needs_confirmation"] is True
@@ -192,8 +192,7 @@ def test_send_approved_requires_the_explicit_word_confirm():
         assert pending_state() is None
 
         # The explicit Confirm button path works as well; Cancel changes nothing.
-        with db() as conn:
-            conn.execute("UPDATE drafts SET status='approved' WHERE id=?", (draft["id"],))
+        approve_draft(draft["id"])
         with db() as conn:
             draft2 = one(conn, "SELECT * FROM drafts WHERE id=?", (draft["id"],))
         answer("send the approved draft", use_llm=False)

@@ -157,6 +157,15 @@ def voice_tts_stream(payload: dict[str, Any] = Body(...)) -> Response:
     return voice_tts(payload)
 
 
+@router.post("/api/voice/download-piper")
+def voice_download_piper() -> dict[str, Any]:
+    try:
+        voicemod.download_voice_model("piper")
+    except Exception as exc:
+        raise HTTPException(502, f"Piper download failed: {type(exc).__name__}: {str(exc)[:200]}")
+    return voicemod.TTS.status()
+
+
 @router.post("/api/voice/download-kokoro")
 def voice_download_kokoro() -> dict[str, Any]:
     try:

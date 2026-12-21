@@ -71,7 +71,7 @@ def _spec(name: str) -> bool:
 def _engine_available(engine: str) -> bool:
     return {
         "faster-whisper": _spec("faster_whisper"),
-        "moonshine": _spec("moonshine_onnx"),
+        "moonshine": _spec("sherpa_onnx"),
         "parakeet": _spec("onnx_asr") or _spec("nemo"),
     }.get(engine, False)
 
@@ -96,7 +96,7 @@ class SpeechToText:
             "always_on_mic": bool(settings.get("always_on_mic", False)),
             "engines": [
                 {"id": "faster-whisper", "name": "faster-whisper", "installed": _engine_available("faster-whisper"), "default_model": "small", "note": "Default: Whisper on CPU int8 with VAD."},
-                {"id": "moonshine", "name": "Moonshine", "installed": _engine_available("moonshine"), "default_model": "moonshine/base", "note": "Fast live dictation, English."},
+                {"id": "moonshine", "name": "Moonshine", "installed": _engine_available("moonshine"), "default_model": "tiny-en-int8", "note": "English dictation on CPU."},
                 {"id": "parakeet", "name": "Parakeet TDT", "installed": _engine_available("parakeet"), "default_model": "parakeet-tdt-0.6b", "note": "High-accuracy English; heavier CPU load."},
             ],
             "models_dir": str(p.stt_models),
@@ -119,8 +119,10 @@ class SpeechToText:
         if engine == "faster-whisper":
             r = self._faster_whisper(path, model, vad)
         elif engine == "moonshine":
+            model = "tiny-en-int8"
             r = self._moonshine(path, model)
         elif engine == "parakeet":
+            model = "nemo-parakeet-tdt-0.6b-v2"
             r = self._parakeet(path, model)
         else:
             raise ValueError(f"Unknown STT engine: {engine}")
@@ -147,22 +149,28 @@ class SpeechToText:
         return {"text": text, "segments": segs, "language": getattr(info, "language", None), "duration_s": round(float(getattr(info, "duration", 0) or 0), 2)}
 
     def _moonshine(self, path: Path, model: str) -> dict[str, Any]:
-        import moonshine_onnx  # type: ignore  # lazy optional dependency
+        import sherpa_onnx
+        from faster_whisper.audio import decode_audio
 
-        p = get_paths()
-        name = "moonshine/base" if "base" in (model or "").lower() else "moonshine/tiny"
-        cache_dir = p.stt_models / "moonshine"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        key = f"moon:{name}"
+        key = "moonshine-tiny-en-int8"
         with self._lock:
             m = self._models.get(key)
             if m is None:
-                os.environ.setdefault("MOONSHINE_CACHE_DIR", str(cache_dir))
-                m = moonshine_onnx.load_model(name)  # type: ignore[attr-defined]
+                folder = download_voice_model("moonshine")
+                m = sherpa_onnx.OfflineRecognizer.from_moonshine(
+                    preprocessor=str(folder / "preprocess.onnx"), encoder=str(folder / "encode.int8.onnx"),
+                    cached_decoder=str(folder / "cached_decode.int8.onnx"),
+                    uncached_decoder=str(folder / "uncached_decode.int8.onnx"), tokens=str(folder / "tokens.txt"), num_threads=2)
                 self._models[key] = m
-        result = moonshine_onnx.transcribe(str(path), m) if hasattr(moonshine_onnx, "transcribe") else m.transcribe(str(path))
-        text = " ".join(result) if isinstance(result, (list, tuple)) else str(result)
-        return {"text": text.strip(), "segments": [{"start": 0, "end": 0, "text": text.strip()}], "language": "en", "duration_s": None}
+            audio = decode_audio(str(path), sampling_rate=16000)
+            segments = []
+            for start in range(0, len(audio), 16000 * 20):
+                segment = audio[start:start + 16000 * 20]
+                stream = m.create_stream()
+                stream.accept_waveform(16000, segment)
+                m.decode_stream(stream)
+                segments.append({"start": start / 16000, "end": (start + len(segment)) / 16000, "text": stream.result.text.strip()})
+        return {"text": " ".join(s["text"] for s in segments).strip(), "segments": segments, "language": "en", "duration_s": len(audio) / 16000}
 
     def _parakeet(self, path: Path, model: str) -> dict[str, Any]:
         p = get_paths()
@@ -176,7 +184,7 @@ class SpeechToText:
                     import onnx_asr  # type: ignore
 
                     os.environ.setdefault("ONNX_ASR_CACHE_DIR", str(cache_dir))
-                    m = onnx_asr.load_model("parakeet-tdt-0.6b-v2")
+                    m = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v2", providers=["CPUExecutionProvider"])
                 else:
                     import nemo.collections.asr as nemo_asr  # type: ignore
 
@@ -184,8 +192,8 @@ class SpeechToText:
                     m = nemo_asr.models.ASRModel.from_pretrained("nvidia/parakeet-tdt-0.6b-v2")
                 self._models[key] = m
         if hasattr(m, "recognize"):
-            out = m.recognize([str(path)])
-            text = out[0] if isinstance(out, (list, tuple)) else str(out)
+            from faster_whisper.audio import decode_audio
+            text = m.recognize(decode_audio(str(path), sampling_rate=16000))
         else:
             out = m.transcribe([str(path)])
             text = getattr(out[0], "text", str(out[0])) if out else ""
@@ -195,10 +203,36 @@ class SpeechToText:
 # ---------------------------------------------------------------------------
 # TTS
 # ---------------------------------------------------------------------------
+VOICE_MODELS = {
+    "moonshine": ("csukuangfj/sherpa-onnx-moonshine-tiny-en-int8", "bf2b762c076d8ea61e2af0b3851c9564fb77552e",
+                  ("LICENSE", "tokens.txt", "preprocess.onnx", "encode.int8.onnx", "uncached_decode.int8.onnx", "cached_decode.int8.onnx")),
+    "piper": ("csukuangfj/vits-piper-en_US-lessac-medium", "83f7470750b36549037551ef7007fa3b4b8697e0",
+              ("MODEL_CARD", "tokens.txt", "en_US-lessac-medium.onnx")),
+}
+
+
+def download_voice_model(engine: str) -> Path:
+    from huggingface_hub import hf_hub_download
+    repo, revision, names = VOICE_MODELS[engine]
+    paths = get_paths()
+    folder = (paths.stt_models if engine == "moonshine" else paths.tts_models) / engine
+    for name in names:
+        target = paths.assert_inside(folder / name)
+        if not target.is_file() or not target.stat().st_size:
+            hf_hub_download(repo, name, revision=revision, local_dir=folder)
+    return folder
+
+
+def piper_ready() -> bool:
+    folder = get_paths().tts_models / "piper"
+    return _spec("sherpa_onnx") and all((folder / name).is_file() for name in VOICE_MODELS["piper"][2])
+
+
 class TextToSpeech:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._kokoro: Any = None
+        self._piper_model: Any = None
         self._asset_state: dict[str, Any] | None = None
 
     @property
@@ -230,14 +264,14 @@ class TextToSpeech:
         pkg = _spec("kokoro_onnx")
         piper_exe = self.piper_exe()
         return {
-            "engine": "kokoro" if pkg and self.assets_present() else ("piper" if piper_exe and self.piper_voice() else "unavailable"),
+            "engine": "kokoro" if pkg and self.assets_present() else ("piper" if piper_ready() or (piper_exe and self.piper_voice()) else "unavailable"),
             "kokoro": {"package_installed": pkg, "assets_present": self.assets_present(), "model_path": str(self.kokoro_model_path()),
                        "voices_path": str(self.kokoro_voices_path()), "license": "Apache-2.0 (Kokoro-82M)",
                        "size_bytes": 327_000_000, "asset_state": self._asset_state},
-            "piper": {"installed": bool(piper_exe and self.piper_voice()), "exe": str(piper_exe or ""), "voice": str(self.piper_voice() or "")},
+            "piper": {"installed": piper_ready() or bool(piper_exe and self.piper_voice()), "exe": str(piper_exe or ""), "voice": str(self.piper_voice() or "")},
             "voice": settings.get("tts_voice", "af_heart"), "speed": float(settings.get("tts_speed", 1.0)),
             "volume": float(settings.get("tts_volume", 0.9)), "voices": KOKORO_VOICES, "device": "cpu",
-            "install_hint": "Run scripts/setup-voice.ps1 and download the Kokoro assets from Models & Voice.",
+            "install_hint": "Download Kokoro or Piper from Models & voice.",
         }
 
     def download_kokoro_assets(self) -> dict[str, Any]:
@@ -300,18 +334,44 @@ class TextToSpeech:
         if kokoro_ok:
             import numpy as np  # dependency of kokoro-onnx
 
+            try:
+                with self._lock:
+                    k = self._ensure_kokoro()
+                    samples, sr = k.create(text[:2000], voice=voice, speed=speed, lang="en-us")
+                arr = np.asarray(samples, dtype=np.float32) * volume
+                arr = np.clip(arr, -1.0, 1.0)
+                pcm = (arr * 32767.0).astype("<i2").tobytes()
+                return _wav_from_pcm(pcm, int(sr), 1), "kokoro"
+            except Exception as exc:
+                if not piper_ready() and not (self.piper_exe() and self.piper_voice()):
+                    raise
+                log_app("WARNING", "voice", "Kokoro unavailable, using Piper", {"reason": type(exc).__name__})
+        if piper_ready():
+            from kokoro_onnx.tokenizer import Tokenizer
+            import numpy as np
+            import sherpa_onnx as so
             with self._lock:
-                k = self._ensure_kokoro()
-                samples, sr = k.create(text[:2000], voice=voice, speed=speed, lang="en-us")
-            arr = np.asarray(samples, dtype=np.float32) * volume
-            arr = np.clip(arr, -1.0, 1.0)
-            pcm = (arr * 32767.0).astype("<i2").tobytes()
-            return _wav_from_pcm(pcm, int(sr), 1), "kokoro"
+                if self._piper_model is None:
+                    folder = get_paths().tts_models / "piper"
+                    vits = so.OfflineTtsVitsModelConfig(model=str(folder / "en_US-lessac-medium.onnx"),
+                                                       tokens=str(folder / "tokens.txt"))
+                    cfg = so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(vits=vits, num_threads=2))
+                    if not cfg.validate():
+                        raise RuntimeError("Piper voice files are incomplete")
+                    self._piper_model = so.OfflineTts(cfg)
+                tokenizer = Tokenizer()
+                generation = so.GenerationConfig()
+                generation.speed = speed
+                generation.phoneme_codepoints = [list(map(ord, tokenizer.phonemize(chunk))) for chunk in split_sentences(text[:2000])]
+                audio = self._piper_model.generate(text[:2000], generation)
+                if not audio.sample_rate or not len(audio.samples):
+                    raise RuntimeError("Piper returned empty audio")
+                pcm = (np.clip(np.asarray(audio.samples) * volume, -1, 1) * 32767).astype("<i2").tobytes()
+                return _wav_from_pcm(pcm, audio.sample_rate, 1), "piper"
         if self.piper_exe() and self.piper_voice():
             return self._piper(text, speed, volume), "piper"
         raise RuntimeError(
-            "No TTS engine available. Install the optional voice extras (scripts/setup-voice.ps1) and download Kokoro assets, "
-            "or place Piper in <root>/bin/piper/piper.exe with a voice in <root>/models/tts/piper/."
+            "No voice installed. Download Kokoro or Piper from Models & voice."
         )
 
     def _piper(self, text: str, speed: float, volume: float) -> bytes:

@@ -1,5 +1,6 @@
 faster-whisper
 kokoro-onnx
 onnx-asr
+sherpa-onnx==2.0.4
 soundfile
 av==16.1.0

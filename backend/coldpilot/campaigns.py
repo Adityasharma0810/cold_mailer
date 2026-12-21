@@ -7,6 +7,8 @@ import json
 import random
 import re
 import threading
+from email.utils import parseaddr
+from functools import wraps
 import time
 from pathlib import Path
 from typing import Any
@@ -22,7 +24,26 @@ from .util import utcnow
 MODES = {"job": "Job / internship outreach", "b2b": "B2B sales", "partnership": "Partnerships / investors", "freelance": "Freelance"}
 SEQUENCE_DEFAULT = [0, 3, 7]
 AUTO_REPLY_BLOCKED_CATEGORIES = {"offer", "invoice_legal", "not_interested", "ooo", "bounce", "unsubscribe", "recruiter", "spam", "other"}
-NEGOTIATION_WORDS = re.compile(r"\b(?:price|pricing|rate|fee|fees|cost|costs|salary|equity|discount|contract|legal|agreement|terms|offer|compensation|invoice|budget)\b|[$€£]\s?\d", re.I)
+AUTO_REPLY_CATEGORIES = {"interested", "question", "meeting_request"}
+NEGOTIATION_WORDS = re.compile(
+    r"\b(?:prices?|pricing|rates?|fees?|costs?|salar(?:y|ies)|equity|discounts?|contracts?|contractual|legal|"
+    r"agreements?|terms|offers?|counteroffers?|compensation|invoices?|budgets?|negotiat\w*|nda|payment|"
+    r"wages?|stipend|remuneration|pay|bonuses|bonus|lawsuit|liability|indemnity|how much|charge[sd]?|"
+    r"quotes?|estimates?|proposals?|usd|eur|inr|gbp|ctc|non.disclosure|non.compete|attorney|counsel)\b|[$€£₹]\s?\d", re.I)
+
+# The scheduler and API share a process. Serialize draft transitions through the
+# SMTP result so a second click or background tick cannot dispatch the same mail.
+_delivery_lock = threading.RLock()
+
+
+def _serialized(fn):
+    @wraps(fn)
+    def guarded(*args, **kwargs):
+        with _delivery_lock:
+            return fn(*args, **kwargs)
+    return guarded
+
+
 SPAM_TRIGGERS = [
     "act now", "buy now", "limited time", "urgent", "guarantee", "guaranteed", "risk-free", "risk free", "100% free", "click here",
     "make money", "double your", "earn money", "cash", "credit", "cheap", "winner", "congratulations", "exclusive offer", "special promotion",
@@ -573,6 +594,8 @@ def _insert_draft(d: dict[str, Any]) -> str:
         "spam_check": json.dumps(d.get("spam_check")) if d.get("spam_check") is not None else None,
         "ab_group": d.get("ab_group") or d.get("variant", "A"), "scheduled_at": d.get("scheduled_at"), "approved_at": d.get("approved_at"),
         "sent_at": None, "error": d.get("error"), "created_at": now, "updated_at": now,
+        "reply_source_id": d.get("reply_source_id"),
+        "include_files": int(d.get("kind", "initial") == "initial"),
     }
     with db() as conn:
         conn.execute(f"INSERT INTO drafts({','.join(row)}) VALUES ({','.join('?' for _ in row)})", list(row.values()))
@@ -768,7 +791,9 @@ def _generate_followup(camp: dict[str, Any], cl: dict[str, Any], step: int) -> s
     return did
 
 
-def update_draft(draft_id: str, subject: str | None = None, body: str | None = None, *, recheck: bool = True, run_llm: bool = True) -> dict[str, Any]:
+@_serialized
+def update_draft(draft_id: str, subject: str | None = None, body: str | None = None, *, recheck: bool = True, run_llm: bool = True,
+                 include_files: bool | None = None) -> dict[str, Any]:
     d = get_draft(draft_id)
     if not d:
         raise KeyError("Draft not found")
@@ -779,6 +804,11 @@ def update_draft(draft_id: str, subject: str | None = None, body: str | None = N
     if not new_subject or not new_body:
         raise ValueError("Subject and body cannot be empty")
     upd: dict[str, Any] = {"subject": new_subject, "body": new_body, "updated_at": utcnow(), "error": None}
+    upd.update(status="pending", approved_at=None, approved_by=None, approved_email=None, scheduled_at=None)
+    if include_files is not None:
+        upd["include_files"] = int(include_files)
+    if not recheck and (new_subject, new_body) != (d["subject"], d["body"]):
+        upd.update(fact_check=None, spam_check=None)
     if recheck:
         persona = get_persona(d.get("persona_id"))
         with db() as conn:
@@ -787,12 +817,9 @@ def update_draft(draft_id: str, subject: str | None = None, body: str | None = N
         fc, sp = _run_checks(new_subject, new_body, persona, lead, contact, run_llm=run_llm)
         upd["fact_check"] = json.dumps(fc)
         upd["spam_check"] = json.dumps(sp)
-        if d["status"] in ("pending", "rejected"):
-            if fc.get("passed"):
-                upd["status"] = "pending"
-            else:
-                upd["status"] = "rejected"
-                upd["error"] = "Fact-check rejected: " + "; ".join(fc.get("issues") or [])[:300]
+        if not fc.get("passed"):
+            upd["status"] = "rejected"
+            upd["error"] = "Fact-check rejected: " + "; ".join(fc.get("issues") or [])[:300]
     with db() as conn:
         conn.execute(f"UPDATE drafts SET {', '.join(f'{k}=?' for k in upd)} WHERE id=?", [*upd.values(), draft_id])
     return get_draft(draft_id)  # type: ignore[return-value]
@@ -803,6 +830,41 @@ def _auto_allowed_text(draft: dict[str, Any]) -> bool:
     return not NEGOTIATION_WORDS.search(text)
 
 
+def _auto_block(d: dict[str, Any]) -> str | None:
+    if not _auto_allowed_text(d):
+        return "Auto-send blocked due to pricing, legal or negotiation wording"
+    if (d.get("spam_check") or {}).get("risk") == "high":
+        return "Auto-send blocked due to high spam risk"
+    if d["kind"] != "reply":
+        campaign = get_campaign(d["campaign_id"]) if d.get("campaign_id") else None
+        if not campaign or not campaign.get("auto_send") or float(d.get("lead_score") or 0) < float(campaign["auto_send_threshold"]):
+            return "Campaign auto-send is disabled or lead score is too low"
+        return None
+    with db() as conn:
+        msg = one(conn, """
+            SELECT m.*, t.category AS current_category, t.account_id AS mailbox
+            FROM messages m JOIN threads t ON t.id=m.thread_id
+            WHERE m.thread_id=? ORDER BY m.rowid DESC LIMIT 1
+        """, (d["thread_id"],))
+        cls = one(conn, "SELECT * FROM classifications WHERE thread_id=? AND message_id=? ORDER BY rowid DESC LIMIT 1",
+                  (d["thread_id"], d.get("reply_source_id")))
+    if not msg or not cls or msg["direction"] != "in" or msg["id"] != d.get("reply_source_id"):
+        return "Auto-reply is not allowed without a classification for the latest incoming message"
+    category = cls["category"]
+    if (category not in AUTO_REPLY_CATEGORIES or category != msg["current_category"]
+            or category not in (get_all_settings().get("auto_reply_categories") or [])
+            or not 0.75 <= float(cls["confidence"] or 0) <= 1):
+        return "Auto-reply is not allowed for this category or confidence"
+    if not d.get("contact_email") or parseaddr(msg["from_addr"] or "")[1].casefold() != d["contact_email"].casefold():
+        return "Incoming sender differs from the reply recipient"
+    if d["account_id"] != msg["mailbox"] or d.get("include_files"):
+        return "Review the mailbox and attachments before replying"
+    if not (msg["body_text"] or "").strip() or not _auto_allowed_text({"subject": msg["subject"], "body": msg["body_text"]}):
+        return "Incoming message needs review for pricing, legal or negotiation wording"
+    return None
+
+
+@_serialized
 def approve_draft(draft_id: str, *, send_now: bool = False, actor: str = "user", enforce_window: bool = False, now: _dt.datetime | None = None) -> dict[str, Any]:
     d = get_draft(draft_id)
     if not d:
@@ -827,22 +889,16 @@ def approve_draft(draft_id: str, *, send_now: bool = False, actor: str = "user",
                          (json.dumps(merged_fc), json.dumps(sp), "Fact-check rejected: " + "; ".join(issues)[:300], utcnow(), draft_id))
         raise ValueError("Fact-check rejected this draft: " + "; ".join(issues)[:300])
     if actor == "auto":
-        if not _auto_allowed_text(d):
-            raise ValueError("Auto-send blocked: draft contains pricing/legal/negotiation wording")
-        if d.get("kind") == "reply":
-            from .classifier import classify_email
-
-            with db() as conn:
-                thr = one(conn, "SELECT * FROM threads WHERE id=?", (d.get("thread_id"),))
-            if not thr or thr.get("category") in AUTO_REPLY_BLOCKED_CATEGORIES:
-                raise ValueError("Auto-reply is not allowed for this category")
+        reason = _auto_block({**d, "spam_check": sp})
+        if reason:
+            raise ValueError(reason)
     # Reject sibling variants / older pending reply drafts.
     with db() as conn:
         if d.get("kind") == "initial":
             conn.execute("UPDATE drafts SET status='rejected', error=?, updated_at=? WHERE campaign_id=? AND contact_id=? AND kind='initial' AND step=0 AND id!=? AND status IN ('pending','approved')",
                          ("Another variant was approved", utcnow(), d.get("campaign_id"), d.get("contact_id"), draft_id))
         elif d.get("kind") == "reply":
-            conn.execute("UPDATE drafts SET status='rejected', error=?, updated_at=? WHERE thread_id=? AND kind='reply' AND id!=? AND status='pending'",
+            conn.execute("UPDATE drafts SET status='rejected', error=?, updated_at=? WHERE thread_id=? AND kind='reply' AND id!=? AND status IN ('pending','approved')",
                          ("Superseded by a newer reply draft", utcnow(), d.get("thread_id"), draft_id))
     s = get_all_settings()
     delay = 0
@@ -851,14 +907,15 @@ def approve_draft(draft_id: str, *, send_now: bool = False, actor: str = "user",
         delay = random.randint(min(lo, hi), max(lo, hi))
     scheduled = ((now or _dt.datetime.now(_dt.timezone.utc)) + _dt.timedelta(seconds=delay)).isoformat(timespec="seconds")
     with db() as conn:
-        conn.execute("UPDATE drafts SET status='approved', fact_check=?, spam_check=?, approved_at=?, scheduled_at=?, error=NULL, updated_at=? WHERE id=?",
-                     (json.dumps(merged_fc), json.dumps(sp), utcnow(), scheduled, utcnow(), draft_id))
+        conn.execute("UPDATE drafts SET status='approved', approved_by=?, approved_email=?, fact_check=?, spam_check=?, approved_at=?, scheduled_at=?, error=NULL, updated_at=? WHERE id=?",
+                     (actor, d.get("contact_email"), json.dumps(merged_fc), json.dumps(sp), utcnow(), scheduled, utcnow(), draft_id))
     if send_now:
         return send_draft(draft_id, enforce_window=enforce_window, now=now)
     log_app("INFO", "campaigns", "Draft approved", {"draft_id": draft_id, "actor": actor, "scheduled_at": scheduled})
     return {"ok": True, "draft": get_draft(draft_id)}
 
 
+@_serialized
 def reject_draft(draft_id: str, reason: str = "Rejected by reviewer") -> dict[str, Any]:
     d = get_draft(draft_id)
     if not d:
@@ -889,6 +946,7 @@ def _record_outbound_message(thread_id: str, account: dict[str, Any], to_email: 
     ensure_outbound_thread(account, None, None, subject, message_id, to_email, body_text=body)
 
 
+@_serialized
 def send_draft(draft_id: str, *, enforce_window: bool = False, now: _dt.datetime | None = None, dry_run: bool | None = None,
                smtp_client: Any = None) -> dict[str, Any]:
     from .accounts import get_account, list_accounts
@@ -899,8 +957,18 @@ def send_draft(draft_id: str, *, enforce_window: bool = False, now: _dt.datetime
         raise KeyError("Draft not found")
     if d["status"] not in ("approved",):
         raise ValueError(f"Only approved drafts can be sent (status is '{d['status']}')")
+    reason = _auto_block(d) if d["approved_by"] == "auto" else None
+    if not d["approved_by"] or d["approved_email"] != d["contact_email"]:
+        reason = "Review and approve the current recipient before sending"
+    if reason:
+        with db() as conn:
+            conn.execute("""UPDATE drafts SET status='pending', approved_by=NULL, approved_email=NULL,
+                         approved_at=NULL, scheduled_at=NULL, error=?, updated_at=? WHERE id=?""", (reason, utcnow(), draft_id))
+        return {"status": "blocked", "reason": reason, "draft_id": draft_id}
     campaign = get_campaign(d["campaign_id"]) if d.get("campaign_id") else None
     account = get_account(d["account_id"]) if d.get("account_id") else None
+    if d["kind"] == "reply" and d["approved_by"] == "auto" and not account:
+        return {"status": "blocked", "reason": "Original mailbox is unavailable", "draft_id": draft_id}
     if not account and campaign and campaign.get("account_id"):
         account = get_account(campaign["account_id"])
     if not account:
@@ -919,11 +987,11 @@ def send_draft(draft_id: str, *, enforce_window: bool = False, now: _dt.datetime
         contact = one(conn, "SELECT * FROM contacts WHERE id=?", (d.get("contact_id"),)) if d.get("contact_id") else None
         lead = one(conn, "SELECT * FROM leads WHERE id=?", (d.get("lead_id"),)) if d.get("lead_id") else None
     to_email = (contact or {}).get("email")
-    if not to_email:
+    if not to_email or to_email != d["approved_email"]:
         return {"status": "blocked", "reason": "Draft has no recipient email.", "draft_id": draft_id}
     persona = get_persona(d.get("persona_id"))
     attachments: list[str] = []
-    if d.get("kind") in ("initial", "reply") and persona:
+    if d["include_files"] and persona:
         for p in [persona.get("resume_path")] + list(persona.get("extra_files") or []):
             if p:
                 try:
@@ -1053,6 +1121,20 @@ def process_campaigns_once(*, now: _dt.datetime | None = None, generate: bool = 
                 errors += g.get("errors") or []
             except Exception as exc:
                 errors.append(f"generate {cid}: {type(exc).__name__}: {exc}")
+    if send and len(sent) < limit:
+        with db() as conn:
+            standalone = rows(conn, """SELECT id FROM drafts WHERE campaign_id IS NULL AND kind='reply'
+                AND status='approved' AND scheduled_at<=? ORDER BY scheduled_at LIMIT ?""",
+                (now.isoformat(timespec="seconds"), limit - len(sent)))
+        for d in standalone:
+            try:
+                res = send_draft(d["id"], enforce_window=True, now=now)
+                if res.get("status") == "sent":
+                    sent.append({"draft_id": d["id"], "to": res.get("to")})
+                elif res.get("status") == "failed":
+                    errors.append(f"send {d['id']}: {res.get('reason')}")
+            except Exception as exc:
+                errors.append(f"send {d['id']}: {type(exc).__name__}: {exc}")
     return {"sent": sent, "generated": generated, "errors": errors[:20], "at": now.isoformat(timespec="seconds")}
 
 
@@ -1069,6 +1151,7 @@ def _thread_extra(thread_id: str, limit: int = 4) -> tuple[str, dict[str, Any] |
         lead = one(conn, "SELECT * FROM leads WHERE id=?", (thr.get("lead_id"),)) if thr.get("lead_id") else None
     msgs = list(reversed(msgs))
     latest_in = next((m for m in reversed(msgs) if m.get("direction") == "in"), None)
+    thr["reply_source_id"] = latest_in["id"] if latest_in else None
     blocks = []
     for m in msgs:
         blocks.append(f"[{m.get('direction')}] {m.get('from_addr', '')} | {m.get('date', '')}\nSubject: {m.get('subject', '')}\n{clean_text(m.get('body_text') or '', 1800)}")
@@ -1162,6 +1245,7 @@ def generate_reply_draft(thread_id: str, *, auto: bool = True, instruction: str 
     did = _insert_draft({
         "campaign_id": camp["id"] if camp else None, "lead_id": thr.get("lead_id"), "contact_id": thr.get("contact_id"), "thread_id": thread_id,
         "account_id": thr.get("account_id"), "kind": "reply", "step": 0, "variant": "A", "subject": subject, "body": body,
+        "reply_source_id": thr["reply_source_id"],
         "provider": res.get("provider"), "model": res.get("model"), "status": status, "fact_check": fc, "spam_check": sp, "error": err,
     })
     # Optional auto-reply (never for blocked categories, legal/offer/pricing/negotiation, low confidence or high spam risk).

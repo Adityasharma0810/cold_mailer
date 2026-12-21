@@ -224,7 +224,9 @@ def one_row(lead_id: str | None) -> dict[str, Any] | None:
 @router.put("/api/drafts/{draft_id}")
 def drafts_update(draft_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     payload = ensure_dict(payload)
-    d = update_draft(draft_id, payload.get("subject"), payload.get("body"), recheck=as_bool(payload.get("recheck", True)), run_llm=as_bool(payload.get("run_llm", True)))
+    d = update_draft(draft_id, payload.get("subject"), payload.get("body"), recheck=as_bool(payload.get("recheck", True)),
+                     run_llm=as_bool(payload.get("run_llm", True)),
+                     include_files=as_bool(payload["include_files"]) if "include_files" in payload else None)
     return {"draft": d}
 
 

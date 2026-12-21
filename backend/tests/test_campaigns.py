@@ -175,6 +175,14 @@ def test_generate_three_variants_queues_for_approval_and_rejects_unsafe_variant(
     assert res["ok"] is True and res["draft"]["status"] == "approved"
     assert C.get_draft(drafts[2]["id"])["status"] == "rejected"
     assert "Another variant was approved" in C.get_draft(drafts[2]["id"])["error"]
+    for recheck in (True, False):
+        changed = C.update_draft(drafts[0]["id"], body="Thanks for your time." if recheck else "Thank you for your time.",
+                                 include_files=False, recheck=recheck, run_llm=False)
+        assert changed["status"] == "pending" and not changed["include_files"]
+        assert not any(changed[k] for k in ("approved_at", "approved_by", "approved_email", "scheduled_at"))
+        with pytest.raises(ValueError, match="Only approved"):
+            C.send_draft(changed["id"], dry_run=True)
+        C.approve_draft(changed["id"])
 
 
 @pytest.mark.usefixtures("unlocked")
@@ -437,11 +445,68 @@ def test_reply_draft_generation_with_instruction_and_template_fallback(monkeypat
         conn.execute("INSERT INTO classifications(id, message_id, thread_id, category, importance, summary, confidence, source, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                      (f"cls_{_uid()}", mid, tid, "meeting_request", 86, "Maya asked for a call Thursday.", 0.9, "heuristic", now))
     monkeypatch.setattr(C.ROUTER, "generate", fake_generate2)
+    mixed = C.generate_reply_draft(tid, auto=True, instruction="Free Thursday after 2pm")
+    assert mixed["status"] == "pending", "The meeting request also asks for pricing"
+    with db() as conn:
+        conn.execute("UPDATE messages SET body_text='Can we meet on Thursday?' WHERE id=?", (mid,))
+        conn.execute("UPDATE classifications SET confidence=0.55 WHERE message_id=?", (mid,))
+    uncertain = C.generate_reply_draft(tid, auto=True, instruction="Free Thursday after 2pm")
+    assert uncertain["status"] == "pending"
+    with db() as conn:
+        conn.execute("UPDATE classifications SET confidence=0.9 WHERE message_id=?", (mid,))
     d4 = C.generate_reply_draft(tid, auto=True, instruction="Free Thursday after 2pm")
-    assert d4["status"] == "approved", d4.get("error")
+    assert d4["status"] == "approved" and d4["approved_by"] == "auto", d4.get("error")
+    assert not d4["include_files"] and d4["reply_source_id"] == mid
+    set_setting("auto_reply_categories", [])
+    assert C.send_draft(d4["id"], dry_run=True)["status"] == "blocked"
+    assert C.get_draft(d4["id"])["status"] == "pending"
+    set_setting("auto_reply_categories", ["meeting_request"])
+    C.approve_draft(d4["id"], actor="auto")
+    with db() as conn:
+        conn.execute("INSERT INTO messages(id, thread_id, direction, body_text, date) VALUES (?,?,?,?,?)",
+                     (f"msg_{_uid()}", tid, "in", "Please wait", now))
+    assert "latest" in C.send_draft(d4["id"], dry_run=True)["reason"]
     set_setting("auto_reply_categories", [])
     d5 = C.generate_reply_draft(tid, auto=True, instruction="Free Thursday after 2pm")
     assert d5["status"] == "pending", "with auto-reply categories empty, nothing is auto-approved"
+
+
+def test_auto_reply_categories_are_explicit():
+    from coldpilot.api_core import _validate_setting
+    for value in (["offer"], ["question", "invoice_legal"], "interested", True, [1], ["other"]):
+        with pytest.raises(ValueError):
+            _validate_setting("auto_reply_categories", value)
+    assert _validate_setting("auto_reply_categories", ["question", "question"]) == ["question"]
+
+
+@pytest.mark.usefixtures("unlocked")
+def test_standalone_reply_scheduler_and_recipient_change(monkeypatch):
+    from coldpilot import campaigns as C
+    from coldpilot.db import db, set_setting
+
+    set_setting("kill_switch", False)
+    set_setting("dry_run", True)
+    lid, cid = _make_lead_contact("Meeting", f"maya-{_uid()}@meeting.example")
+    did = C._insert_draft({"kind": "reply", "contact_id": cid, "lead_id": lid, "subject": "Re: Meeting",
+                           "body": "Thanks for your note. Thursday works for me."})
+    C.approve_draft(did)
+    with db() as conn:
+        conn.execute("UPDATE contacts SET email=? WHERE id=?", (f"changed-{_uid()}@meeting.example", cid))
+    real_send = C.send_draft
+    dispatched = []
+
+    def check_reply(draft_id, **kwargs):
+        if draft_id == did:
+            dispatched.append(draft_id)
+            assert kwargs["enforce_window"]
+            return real_send(draft_id, dry_run=True, **kwargs)
+        return {"status": "blocked"}
+
+    monkeypatch.setattr(C, "send_draft", check_reply)
+    C.process_campaigns_once(generate=False, limit=100)
+    assert dispatched == [did]
+    updated = C.get_draft(did)
+    assert updated["status"] == "pending" and "recipient" in updated["error"]
 
 
 @pytest.mark.usefixtures("unlocked")

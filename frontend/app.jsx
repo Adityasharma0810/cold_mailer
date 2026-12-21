@@ -469,6 +469,7 @@ function Thread({ id, go }) {
 }
 function Draft({ d: summary }) {
   const d = use("drafts/" + summary.id)?.draft;
+  const [dirty, mark] = state(false);
   if (!d) return null;
   const path = "drafts/" + d.id;
   return (
@@ -480,20 +481,61 @@ function Draft({ d: summary }) {
         </em>
       }
     >
-      <Form
-        key={d.body + d.subject}
-        path={path}
-        method="PUT"
-        fields={{ subject: "", body: "area" }}
-        values={d}
-        submit="Save & check"
-      />
-      <Info value={d.fact_check || d.fact_check_json} />
-      <Info value={d.spam_risk} />
+      {d.status === "approved" ? (
+        <>
+          <h3>{d.subject}</h3>
+          <p style={{ whiteSpace: "pre-wrap" }}>{d.body}</p>
+          <p>
+            {d.approved_by === "auto" ? "Automatically approved" : "Approved"} ·{" "}
+            {d.include_files ? "Persona files included" : "No attachments"}
+          </p>
+          {d.scheduled_at && (
+            <p>
+              Eligible for delivery from{" "}
+              {new Date(d.scheduled_at).toLocaleString()}
+            </p>
+          )}
+        </>
+      ) : (
+        <div onChange={() => mark(true)}>
+          <Form
+            key={JSON.stringify([d.body, d.subject, d.include_files])}
+            path={path}
+            method="PUT"
+            fields={{ subject: "", body: "area", include_files: "check" }}
+            values={d}
+            submit={
+              d.status === "rejected"
+                ? "Recheck and return to review"
+                : "Save & check"
+            }
+            done={() => {
+              mark(false);
+              toast("Draft checked");
+            }}
+          />
+          <p>
+            Include files attaches your persona’s résumé and supporting files.
+          </p>
+        </div>
+      )}
+      {d.error && <p role="alert">{d.error}</p>}
+      <Info value={d.fact_check} />
+      <Info value={d.spam_check} />
+      <Info value={d.policy_preview} />
       <div className="actions">
         {d.status === "pending" && (
-          <button onClick={() => act(path + "/approve", { send_now: false })}>
-            Approve saved draft
+          <button
+            disabled={dirty || !d.contact_email}
+            onClick={() =>
+              confirm(
+                "Queue this email to " +
+                  d.contact_email +
+                  " for automatic delivery when sending is enabled?",
+              ) && act(path + "/approve", { send_now: false })
+            }
+          >
+            {dirty ? "Save changes first" : "Approve and queue for delivery"}
           </button>
         )}
         {d.status === "approved" && (
@@ -508,22 +550,38 @@ function Draft({ d: summary }) {
             Send saved email
           </button>
         )}
-        <button onClick={() => act(path + "/reject")}>Reject</button>
+        {d.status === "approved" && (
+          <button onClick={() => act(path, {}, "PUT")}>
+            Cancel delivery and edit
+          </button>
+        )}
+        {d.status !== "rejected" && (
+          <button onClick={() => act(path + "/reject")}>Reject</button>
+        )}
       </div>
     </Box>
   );
 }
 function Queue() {
-  const d = use("drafts");
+  const [filter, select] = state("pending");
+  const d = use("drafts?status=" + filter, 15000);
   return (
-    <List
-      items={d?.drafts.filter((x) =>
-        ["pending", "approved"].includes(x.status),
-      )}
-      empty="No drafts awaiting review."
-    >
-      {(x) => <Draft d={x} />}
-    </List>
+    <>
+      <div className="actions">
+        {["pending", "approved", "rejected"].map((s) => (
+          <button
+            key={s}
+            className={s === filter ? "primary" : ""}
+            onClick={() => select(s)}
+          >
+            {title(s)} ({d?.counts?.[s] || 0})
+          </button>
+        ))}
+      </div>
+      <List items={d?.drafts} empty={"No " + filter + " drafts."}>
+        {(x) => <Draft d={x} />}
+      </List>
+    </>
   );
 }
 function Alerts({ go }) {
@@ -1005,6 +1063,49 @@ function Config() {
           names="send_window_start send_window_end random_delay_min_s random_delay_max_s poll_interval_s country_blocklist"
         />
       </Box>
+      <Box name="Automatic replies">
+        <p>
+          Checked categories can send without review when live delivery is on.
+          Low confidence, sensitive wording and high spam risk require review.
+          Automatic replies skip attachments.
+        </p>
+        <div className="actions">
+          {d &&
+            ["interested", "question", "meeting_request"].map((category) => {
+              const enabled = d.auto_reply_categories || [];
+              const checked = enabled.includes(category);
+              return (
+                <label key={category}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => {
+                      if (
+                        !checked &&
+                        !confirm(
+                          "Allow automatic replies to " +
+                            title(category) +
+                            " emails without manual review?",
+                        )
+                      )
+                        return;
+                      act(
+                        "settings",
+                        {
+                          auto_reply_categories: checked
+                            ? enabled.filter((c) => c !== category)
+                            : [...enabled, category],
+                        },
+                        "PATCH",
+                      );
+                    }}
+                  />{" "}
+                  {title(category)}
+                </label>
+              );
+            })}
+        </div>
+      </Box>
       <Box name="Discovery">
         <Preferences
           settings={d && { auto_discovery: true, ...d }}
@@ -1063,10 +1164,19 @@ function Config() {
       </Box>
       <Box name="Data folder">
         <code>{folder?.root}</code>
-        <p>
-          Portable mode. No startup entry or shortcuts are requested. A verified
-          move leaves the original folder intact.
-        </p>
+        {folder?.windows_links?.length ? (
+          <>
+            <p>Windows shortcuts created by the installer</p>
+            {folder.windows_links.map((link) => (
+              <p key={link}>
+                <code>{link}</code>
+              </p>
+            ))}
+          </>
+        ) : (
+          <p>Portable mode. No Windows shortcuts or startup entries.</p>
+        )}
+        <p>A verified move leaves the original folder intact.</p>
         <Form
           path="data-folder/move"
           fields={{ new_root: "" }}
@@ -1098,10 +1208,13 @@ function Config() {
         {report && (
           <>
             <p role="status">
-              {report.has_baseline ? "Baseline saved. Use the app, then check for leaks."
-                : !report.complete ? "Incomplete scan. Check the errors and scanned folders below."
-                : report.clean ? "No changes detected in the scanned locations."
-                : "Changes detected. Other programs may also have changed these locations."}
+              {report.has_baseline
+                ? "Baseline saved. Use the app, then check for leaks."
+                : !report.complete
+                  ? "Incomplete scan. Check the errors and scanned folders below."
+                  : report.clean
+                    ? "No changes detected in the scanned locations."
+                    : "Changes detected. Other programs may also have changed these locations."}
             </p>
             <pre>{JSON.stringify(report, null, 2)}</pre>
           </>
@@ -1514,6 +1627,9 @@ function Models() {
         <div className="actions">
           <button onClick={() => act("voice/download-kokoro")}>
             Download Kokoro
+          </button>
+          <button onClick={() => act("voice/download-piper")}>
+            Download Piper fallback
           </button>
           <MicButton receive={transcript} />
           <button onClick={() => speak(speech)}>Play test</button>

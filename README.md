@@ -2,15 +2,21 @@
 
 [Download the Windows installer](https://github.com/Adityasharma0810/cold_mailer/releases/latest/download/ColdPilot-Setup-x64.exe) or [view releases and checksums](https://github.com/Adityasharma0810/cold_mailer/releases).
 
-Run ColdPilot-Setup-x64.exe and choose a new empty folder you can write to. Allow at least 3 GB for the application, plus space for each model and your mailbox. The unsigned installer uses portable mode. Open ColdPilot.exe in that folder to start again. Closing the main window keeps the app running. Use Quit in the tray before moving, backing up, or removing the installation. Windows must stay awake for monitoring.
+Run ColdPilot-Setup-x64.exe and choose a new empty folder you can write to. Allow at least 3 GB for the application, plus space for each model and your mailbox. The unsigned installer defaults to portable mode. Leave all shortcuts unchecked to keep it portable. For a normal installation, select any combination of Start menu, desktop and run at login. Settings lists the shortcut paths created by the installer. Open ColdPilot.exe in that folder to start again. Closing the main window keeps the app running. Use Quit in the tray before moving, backing up, or removing the installation. Windows must stay awake for monitoring.
 
 ## First run
 
 1. Choose a passphrase of at least eight characters. Save it separately. Credentials and OAuth tokens are encrypted. The mail database, documents and logs are ordinary files. Protect the entire folder. Remember uses Windows DPAPI on this PC.
 2. Leave Dry run enabled. Review Settings for sending limits, countries, quiet hours and cloud writing. Automatic discovery is off initially. The kill switch stops outbound mail. Dry run still allows inbox checks, downloads and configured API calls.
 3. Open Models & voice. CUDA and CPU llama-server builds are included. Download a model and assign it to each slot. Qwen3.5 4B is configured for both slots by default. Use the smaller tiers for triage if memory is tight. An existing GGUF can also be imported. Search results come from Hugging Face and can include community variants. Check the source and license before use.
-4. In Models & voice, download Kokoro assets for speech output. Speak starts a recording and Stop finishes it. On first transcription, faster-whisper downloads its speech model. Press Ctrl+Alt+Space to focus the widget. Hold the shortcut to record until Space is released, or tap it to toggle recording. The first download can take several minutes. The optional Piper fallback expects bin/piper/piper.exe and a voice with its configuration under models/tts/piper.
+4. In Models & voice, download Kokoro for speech output or Piper for a smaller fallback. Speak starts a recording and Stop finishes it. The selected recognizer downloads its model on first use. Choose faster-whisper, Moonshine Tiny English or Parakeet TDT v2. The model size field applies to faster-whisper. Press Ctrl+Alt+Space to focus the widget. Hold the shortcut to record until Space is released, or tap it to toggle recording. The first download can take several minutes.
 5. Add your persona, sender identity, supporting facts and any attachments. Use Leads to discover or add companies, then find contacts. Add reviewed leads to a campaign and generate drafts. Save edits before approving. Only enable live sending when you are ready to deliver approved messages. Verify opt-outs and suppression before activation.
+
+## Reviewing email
+
+Approval queues a message for delivery. Cancel delivery before editing an approved draft. Saving changes clears approval. Initial messages include persona files by default. Replies and follow-ups start without files. Check the recipient, message, files and warnings before approving. The Rejected tab lets you edit and recheck drafts.
+
+Automatic replies are off by default. Settings lets you enable interested, question and meeting request categories individually. Automatic replies require a matching sender, a current classification with confidence of at least 75%, and no attachments. The app checks sensitive wording in both directions and rechecks the latest message at dispatch. Language filters and model classifications can miss intent. Leave automatic replies off for mail that requires human judgment.
 
 ## Accounts and integrations
 
@@ -38,6 +44,6 @@ The installer is written to release/ColdPilot-Setup-x64.exe. The standalone elec
 
 ## Scope of this build
 
-Electron and React host the FastAPI sidecar. There is no automatic startup entry, system uninstaller or shortcut. To uninstall, quit, preserve your data, then remove the application folder. Moonshine and Piper binaries are not bundled. Cloud, OAuth, speech and external discovery depend on provider access and model availability. The simulated profile test does not certify that a real Windows session makes zero writes outside the folder. Original messages, backups, earlier exports and logs should be reviewed separately when erasing personal information.
+Electron and React host the FastAPI sidecar. To uninstall, note the optional shortcut paths in Settings, quit, preserve your data, then remove those shortcuts and the application folder. There is no registry-based uninstaller. Cloud, OAuth, speech downloads and external discovery depend on provider access and model availability. The simulated profile test does not certify that a real Windows session makes zero writes outside the folder. Original messages, backups, earlier exports and logs should be reviewed separately when erasing personal information.
 
 
