@@ -8,7 +8,7 @@ import time
 from typing import Any
 
 from ..accounts import get_account, increment_stat, list_accounts
-from ..alerts import create_alert, is_vip
+from ..alerts import create_alert, in_quiet_hours, is_vip
 from ..classifier import BASE_IMPORTANCE, CATEGORIES, HUMAN_REPLY_CATEGORIES, POSITIVE_CATEGORIES, classify_email, heuristic_classify, is_positive_reply, needs_alert
 from ..config import get_paths
 from ..db import db, get_all_settings, log_app, new_id, one, rows
@@ -332,6 +332,14 @@ def process_incoming(raw: bytes, account: dict[str, Any] | None, *, use_llm: boo
         method, confidence = res.get("method", "heuristic"), float(res.get("confidence", 0.7))
     msg_pk = _insert_message(parsed, account, thread_id, "in", message_id, raw_path)
     with db() as conn:
+        # A high-importance inbox alert alone is not evidence of a reply.
+        # Match a real outbound conversation in the same sending account.
+        if (thread and account and category in HUMAN_REPLY_CATEGORIES and not parsed.get("list_unsubscribe")
+                and one(conn, "SELECT 1 FROM messages WHERE thread_id=? AND account_id=? AND direction='out' LIMIT 1",
+                        (thread_id, account["id"]))):
+            fresh = parsed.get("date_ts") is None or time.time() - parsed["date_ts"] <= max(900, 2 * int(settings.get("poll_interval_s", 180)))
+            enabled = fresh and settings.get("alerts_spoken") and not in_quiet_hours(settings=settings)
+            conn.execute("UPDATE messages SET reply_notice=? WHERE id=?", (int(bool(enabled)), msg_pk))
         conn.execute(
             "INSERT INTO classifications(id, message_id, thread_id, category, importance, summary, confidence, source, corrected_from, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (new_id("cls"), msg_pk, thread_id, category, importance, summary, confidence, method, None, utcnow()),

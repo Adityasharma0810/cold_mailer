@@ -415,22 +415,283 @@ center {
 .drag button {
   -webkit-app-region: no-drag;
 }
+html:has(.widget),
+body:has(.widget) {
+  background: #091422;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: #29425b #091422;
+}
 .widget {
-  padding: 10px;
+  min-height: 100vh;
+  padding: 0 14px 14px;
+  color: #d7e6f4;
+  background:
+    radial-gradient(ellipse 340px 180px at 12% 10%, #123448, transparent),
+    #091422;
+  font-size: 13px;
+  color-scheme: dark;
+}
+.widget .drag {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #091422;
+  margin: 0 -14px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #203347;
+  gap: 4px;
+}
+.widget .drag b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.widget .drag b svg {
+  color: #56e1ef;
+}
+.widget .drag button {
+  background: none;
+  border-color: transparent;
+  color: #9eb6ca;
+  padding: 6px;
+}
+.widget button,
+.widget select,
+.widget input {
+  background: #142539;
+  color: #e1eefc;
+  border-color: #2a4057;
+}
+.widget button:hover {
+  background: #203b52;
+  border-color: #4b7489;
+}
+.widget button:focus-visible,
+.widget input:focus,
+.widget select:focus {
+  outline: 2px solid #58d9e8;
+}
+.widget .primary,
+.widget [aria-pressed="true"] {
+  color: #071b27;
+  background: #67e2ed;
+  border-color: #67e2ed;
+}
+.widget .jarvis:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 0;
+}
+.voice-emblem {
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  color: #96f7ff;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle,
+      #225b72 0,
+      #102d41 48%,
+      #54cedb 50%,
+      transparent 53%
+    ),
+    conic-gradient(
+      from 40deg,
+      #58ebf9 8%,
+      transparent 8% 14%,
+      #2e7589 14% 38%,
+      transparent 38% 43%,
+      #6eeaf1 43% 63%,
+      transparent 63% 69%,
+      #28667a 69% 92%,
+      transparent 92%
+    );
+  box-shadow: 0 0 24px #37d8ff1c;
+}
+.voice-emblem::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(
+    #68ebf7 0deg 1deg,
+    transparent 1deg 7deg
+  );
+  mask: radial-gradient(
+    circle,
+    transparent 55%,
+    black 56% 65%,
+    transparent 66%
+  );
+  box-shadow: inset 0 0 0 12px #0b2133;
+}
+.voice-emblem svg {
+  width: 26px;
+  height: 26px;
+}
+.voice-emblem.speaking {
+  box-shadow: 0 0 28px #51dae981;
+  color: white;
+}
+.voice-info {
+  margin-right: auto;
+  display: grid;
+  gap: 3px;
+}
+.voice-info strong {
+  font-size: 19px;
+  letter-spacing: 3px;
+  color: #f3fbff;
+}
+.voice-info span {
+  font-size: 12px;
+  color: #acc0d7;
+  white-space: nowrap;
+}
+.voice-info span::before {
+  content: "";
+  display: inline-block;
+  vertical-align: 2px;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.voice-info .online {
+  color: #70e7d3;
+}
+.widget .jarvis button {
+  height: 34px;
+  gap: 5px;
+}
+.widget .jarvis button svg {
+  width: 15px;
+}
+.voice-stats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #afc5db;
+  font-size: 12px;
+  border-top: 1px solid #26394c;
+  padding: 6px 0;
+}
+.widget .voice-stats button,
+.widget .link {
+  background: none;
+  border: none;
+  color: #6dddea;
+  padding: 6px 0;
+}
+.voice-alert {
+  border: 1px solid #21435a;
+  border-radius: 12px;
+  background: #0f2536;
+  padding: 10px 14px;
+}
+.voice-alert p {
+  margin: 2px 0 6px;
+  color: #ebf5fa;
+}
+.voice-alert b {
+  font-weight: 400;
+  color: #9fb6cb;
+  font-size: 12px;
+}
+.widget .voice-alert button {
+  padding: 0 0 4px;
+  font-size: 13px;
+}
+.widget .voice-alert button:hover,
+.widget .voice-stats button:hover {
+  text-decoration: underline;
+}
+.widget .quota {
+  color: #a6bcd2;
+}
+.widget .row:not(.drag) {
+  margin-top: 10px;
+}
+.widget select {
+  width: 100%;
+}
+.widget input::placeholder {
+  color: #94abc0;
 }
 .widget section {
   padding: 12px;
   margin: 12px 0;
+  background: #0e1d2d;
+  border-color: #253b50;
 }
 .widget .history {
-  height: 210px;
+  height: 162px;
+  padding: 0;
+  scrollbar-width: thin;
+}
+.widget .history .body {
+  background: #1b3047;
+  color: #d9ebff;
+  margin: 0 0 9px;
+  padding: 9px 12px;
+}
+.widget .history .user {
+  background: #164a5c;
+}
+.widget .history h3 {
+  font-size: 13px;
+  margin: 0;
+}
+.widget .history > svg {
+  display: none;
+}
+.widget .history button {
+  margin: 5px 0;
+}
+.widget .actions {
+  gap: 6px;
+  margin: 10px 0 0;
+}
+.widget .actions input {
+  padding: 6px 8px;
+}
+.widget .actions .mic-active {
+  background: #612535;
+  color: #ffdbdf;
+}
+.widget.collapsed {
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.widget.collapsed .drag {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.widget.collapsed .drag button {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1px solid #5ad9ed;
+  color: #8ef6fc;
+  background: radial-gradient(circle, #215468, #0b2131);
 }
 .widget button {
   padding: 6px 8px;
   font-size: 12px;
 }
 .flash {
-  border: 3px solid #635aff;
+  box-shadow: inset 0 0 0 2px #6eeaf1;
 }
 @media (max-width: 1050px) {
   .grid,

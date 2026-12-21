@@ -13,7 +13,7 @@ from fastapi.responses import Response
 from . import alerts as alerts_mod
 from . import assistant as asst
 from . import voice as voicemod
-from .api_common import as_bool, as_float, as_int, ensure_dict
+from .api_common import as_bool, as_float, as_int, ensure_dict, require_unlocked
 from .config import get_paths, is_inside
 from .db import db, get_all_settings, get_setting, log_app, one, rows, set_setting
 from .llama import LLAMA
@@ -177,7 +177,9 @@ def voice_download_kokoro() -> dict[str, Any]:
 
 @router.get("/api/alerts/{alert_id}/speech")
 def alert_speech(alert_id: str) -> Response:
-    a = alerts_mod.get_alert(alert_id)
+    require_unlocked()
+    with db() as conn:
+        a = one(conn, "SELECT spoken_path FROM alerts WHERE id=?", (alert_id,))
     if not a:
         raise HTTPException(404, "Alert not found")
     p = a.get("spoken_path")
@@ -189,12 +191,30 @@ def alert_speech(alert_id: str) -> Response:
 
 
 # --------------------------------------------------------------------------- widget support
+@router.post("/api/widget/reply-notice")
+def claim_reply_notice() -> dict[str, Any]:
+    """Consume a burst once, even when the widget refreshes during playback."""
+    require_unlocked()
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        settings = get_all_settings()
+        allowed = settings.get("alerts_spoken") and not alerts_mod.in_quiet_hours(settings=settings)
+        count = conn.execute("""SELECT COUNT(DISTINCT message_id) FROM messages
+                                WHERE reply_notice=1 AND is_read=0
+                                AND datetime(created_at)>=datetime('now','-2 minutes')""").fetchone()[0]
+        conn.execute("UPDATE messages SET reply_notice=0 WHERE reply_notice=1")
+    return {"count": count if allowed else 0, "volume": settings.get("tts_volume", 0.9)}
+
+
 @router.get("/api/widget/state")
 def widget_state() -> dict[str, Any]:
     s = get_all_settings()
     now = utcnow()
     today = now[:10]
     with db() as conn:
+        pending_voice = one(conn, "SELECT id FROM messages WHERE reply_notice=1 LIMIT 1")
+        latest_reply = one(conn, """SELECT thread_id FROM messages WHERE reply_notice IS NOT NULL
+                               ORDER BY created_at DESC, rowid DESC LIMIT 1""")
         unread_threads = conn.execute("SELECT COUNT(*) AS n FROM threads WHERE unread=1").fetchone()["n"]
         pending_drafts = conn.execute("SELECT COUNT(*) AS n FROM drafts WHERE status='pending'").fetchone()["n"]
         today_row = one(conn, "SELECT COALESCE(SUM(sent),0) AS sent, COALESCE(SUM(replies),0) AS replies FROM daily_stats WHERE day=?", (today,)) or {}
@@ -202,6 +222,7 @@ def widget_state() -> dict[str, Any]:
         flash = one(conn, "SELECT id, title, company, flash_until FROM alerts WHERE flash_until IS NOT NULL AND flash_until>? ORDER BY created_at DESC, rowid DESC LIMIT 1", (now,))
         campaigns = rows(conn, "SELECT id, name, status FROM campaigns WHERE status IN ('active','paused') ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, updated_at DESC LIMIT 6")
     if latest_alert:
+        latest_alert.pop("spoken_path", None)
         try:
             latest_alert["channels_list"] = json.loads(latest_alert.get("channels") or "[]")
         except Exception:
@@ -216,6 +237,9 @@ def widget_state() -> dict[str, Any]:
         "at": now, "dry_run": bool(s.get("dry_run", True)), "kill_switch": bool(s.get("kill_switch", False)),
         "unread_important": alerts_mod.unread_important_count(), "unread_threads": unread_threads, "pending_approvals": pending_drafts,
         "latest_alert": latest_alert, "flash": flash, "today": today_row,
+        "jarvis": {"enabled": bool(s.get("alerts_spoken")), "quiet": alerts_mod.in_quiet_hours(settings=s),
+                   "volume": s.get("tts_volume", 0.9), "pending": (pending_voice or {}).get("id"),
+                   "thread_id": (latest_reply or {}).get("thread_id")},
         "quota": ROUTER.quota(), "slots": slots, "active_model": slots["assistant"].get("effective_name") or slots["assistant"].get("configured_id") or "No model loaded",
         "models": models_downloaded, "campaigns": campaigns, "pending_confirmation": asst.pending_state(),
         "hotkey": s.get("hotkey") or "Ctrl+Alt+Space", "widget_dock": s.get("widget_dock") or "none", "widget_collapsed": bool(s.get("widget_collapsed")),

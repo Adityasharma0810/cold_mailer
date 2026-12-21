@@ -337,7 +337,7 @@ class TextToSpeech:
             try:
                 with self._lock:
                     k = self._ensure_kokoro()
-                    samples, sr = k.create(text[:2000], voice=voice, speed=speed, lang="en-us")
+                    samples, sr = k.create(text[:2000], voice=voice, speed=speed, lang="en-gb" if voice.startswith(("bm_", "bf_")) else "en-us")
                 arr = np.asarray(samples, dtype=np.float32) * volume
                 arr = np.clip(arr, -1.0, 1.0)
                 pcm = (arr * 32767.0).astype("<i2").tobytes()

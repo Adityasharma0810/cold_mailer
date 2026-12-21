@@ -10,7 +10,6 @@ from typing import Any
 
 import httpx
 
-from .config import get_paths
 from .db import db, get_all_settings, get_setting, log_app, new_id, one, rows, set_setting
 from .util import utcnow
 from .vault import VAULT, VaultError
@@ -69,23 +68,6 @@ def is_vip(email: str | None = None, company: str | None = None, settings: dict[
     return False
 
 
-def _synthesize_spoken(alert_id: str, text: str) -> str | None:
-    try:
-        from .voice import TTS
-
-        if TTS.status().get("engine") == "unavailable":
-            return None
-        wav, _engine = TTS.synthesize(text, volume=None)
-        out = get_paths().cache / "alerts"
-        out.mkdir(parents=True, exist_ok=True)
-        path = out / f"alert-{alert_id}.wav"
-        path.write_bytes(wav)
-        return str(path)
-    except Exception as exc:
-        log_app("DEBUG", "alerts", "Spoken alert TTS unavailable", {"error": str(exc)[:200]})
-        return None
-
-
 def _deliver_telegram(text: str, thread_id: str | None = None) -> tuple[bool, str]:
     s = get_all_settings()
     chat_id = str(s.get("telegram_chat_id") or "").strip()
@@ -135,15 +117,8 @@ def create_alert(*, kind: str = "important", title: str, body: str = "", summary
     channels: list[str] = ["toast", "widget"]
     alert_id = new_id("alt")
     spoken_path: str | None = None
-    spoken_text = f"New {kind.replace('_', ' ')}"
-    if company:
-        spoken_text = f"New {kind.replace('_', ' ')} from {company}"
-    if summary:
-        spoken_text += f": {summary}"
-    if s.get("alerts_spoken") and not quiet:
-        spoken_path = _synthesize_spoken(alert_id, spoken_text)
-        if spoken_path:
-            channels.append("spoken")
+    # Only the widget speaks, using fixed local clips. Never render message text
+    # or a model-generated summary into an unsolicited audio notification.
     deliveries: dict[str, Any] = {}
     push_text = f"{title}\n{body or summary}".strip()
     if summary:

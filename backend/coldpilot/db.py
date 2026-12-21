@@ -193,7 +193,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "vip_emails": [],
     "daily_digest_time": "18:00",
     "alerts_toast": True,
-    "alerts_spoken": False,
+    "alerts_spoken": True,
     "alerts_telegram": False,
     "alerts_ntfy": False,
     "telegram_chat_id": "",
@@ -312,7 +312,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "drafts": {"approved_by": "TEXT", "reply_source_id": "TEXT", "approved_email": "TEXT",
                    "include_files": "INTEGER DEFAULT 0"},
         "alerts": {"spoken_path": "TEXT", "context": "TEXT", "snoozed_until": "TEXT"},
-        "messages": {"raw_path": "TEXT"},
+        "messages": {"raw_path": "TEXT", "reply_notice": "INTEGER"},
         "leads": {"contacted_at": "TEXT"},
         "arena_results": {"tool_success": "REAL DEFAULT 0"},
     }
@@ -324,6 +324,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
                 except sqlite3.OperationalError:
                     pass
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reply_notice ON messages(reply_notice,created_at) WHERE reply_notice IS NOT NULL")
 
 
 def seed_demo_if_empty() -> None:
@@ -439,6 +440,8 @@ def get_setting(key: str, default: Any = None) -> Any:
 
 def set_setting(key: str, value: Any) -> None:
     with db() as conn:
+        if key == "alerts_spoken" and not value:
+            conn.execute("UPDATE messages SET reply_notice=0 WHERE reply_notice=1")
         conn.execute(
             "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, json.dumps(value)),

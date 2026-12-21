@@ -1,10 +1,10 @@
 {
   "name": "coldpilot",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "main": "desktop.cjs",
   "scripts": {
-    "ui": "esbuild frontend/app.jsx --bundle --minify --outfile=frontend/dist/assets/app.js"
+    "ui": "esbuild frontend/app.jsx --bundle --minify --loader:.wav=file --public-path=/assets --outfile=frontend/dist/assets/app.js"
   },
   "devDependencies": {
     "7zip-bin": "^5.2.0",

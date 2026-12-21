@@ -376,3 +376,64 @@ def test_check_account_once_pipeline_with_mock_imap(monkeypatch, fake_llama):
     # Re-processing the same raw message is idempotent.
     again = process_incoming(reply, row, use_llm=False)
     assert again["duplicate"] is True and again["thread_id"] == out_thread
+
+
+@pytest.mark.usefixtures("unlocked")
+def test_jarvis_only_announces_fresh_human_replies_once(monkeypatch):
+    import datetime as dt
+    import uuid
+    from coldpilot import alerts
+    from coldpilot.api_assist import claim_reply_notice, widget_state
+    from coldpilot.db import db, get_setting, set_setting
+    from coldpilot.mail import watcher
+
+    previous = get_setting("alerts_spoken")
+    account = {"id": uuid.uuid4().hex, "email": "jarvis@local.example"}
+    out_id = f"<{uuid.uuid4().hex}@local.example>"
+    tid = watcher.ensure_outbound_thread(account, None, None, "Hello", out_id, "maya@firm.example")
+    quiet = False
+    monkeypatch.setattr(watcher, "in_quiet_hours", lambda **kw: quiet)
+    monkeypatch.setattr(alerts, "in_quiet_hours", lambda **kw: quiet)
+    monkeypatch.setattr(watcher, "needs_alert", lambda *args: False)
+
+    def incoming(body="Thank you for the note.", reply=True, old=False):
+        raw = build_message(from_name="Maya", from_email="maya@firm.example", to_email=account["email"],
+                            subject="Re: Hello" if reply else "Unrelated question", body_text=body,
+                            date=dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=int(old)),
+                            in_reply_to=out_id if reply else None, message_id=f"<{uuid.uuid4().hex}@firm.example>")
+        watcher.process_incoming(raw, account, use_llm=False)
+        return raw
+
+    try:
+        set_setting("alerts_spoken", True)
+        claim_reply_notice()
+        incoming(reply=False)
+        incoming("I am currently out of the office.")
+        incoming(old=True)
+        assert claim_reply_notice()["count"] == 0
+        raw = incoming()
+        assert watcher.process_incoming(raw, account, use_llm=False)["duplicate"]
+        state = widget_state()["jarvis"]
+        assert state["pending"] and state["thread_id"] == tid
+        assert claim_reply_notice()["count"] == 1
+        assert claim_reply_notice()["count"] == 0
+        incoming()
+        incoming()
+        assert claim_reply_notice()["count"] == 2
+        incoming()
+        quiet = True
+        assert claim_reply_notice()["count"] == 0
+        incoming()
+        quiet = False
+        assert claim_reply_notice()["count"] == 0
+        incoming()
+        set_setting("alerts_spoken", False)
+        incoming()
+        set_setting("alerts_spoken", True)
+        assert claim_reply_notice()["count"] == 0
+        incoming()
+        with db() as conn:
+            conn.execute("UPDATE messages SET is_read=1 WHERE thread_id=?", (tid,))
+        assert claim_reply_notice()["count"] == 0
+    finally:
+        set_setting("alerts_spoken", previous)

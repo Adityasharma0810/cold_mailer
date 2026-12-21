@@ -31,7 +31,14 @@ import {
   ChevronRight,
   X,
   Power,
+  Volume2,
+  VolumeX,
+  Play,
+  Minus,
+  PanelRight,
 } from "lucide-react";
+import replyClip from "./reply.wav";
+import repliesClip from "./replies.wav";
 import "./style.css";
 const pages = {
   Dashboard: LayoutDashboard,
@@ -1119,9 +1126,24 @@ function Config() {
         />
       </Box>
       <Box name="Notifications">
+        <p>
+          JARVIS announces new replies to sent messages. Quiet hours silence the
+          voice, including for VIPs.
+        </p>
+        {d && (
+          <button
+            aria-pressed={d.alerts_spoken}
+            onClick={() =>
+              act("settings", { alerts_spoken: !d.alerts_spoken }, "PATCH")
+            }
+          >
+            {d.alerts_spoken ? <Volume2 /> : <VolumeX />}
+            {d.alerts_spoken ? "Mute JARVIS" : "Enable JARVIS reply alerts"}
+          </button>
+        )}
         <Preferences
           settings={d}
-          names="alerts_toast alerts_spoken alerts_telegram telegram_chat_id alerts_ntfy ntfy_topic quiet_hours_enabled quiet_hours_start quiet_hours_end daily_digest_time vip_domains vip_emails"
+          names="alerts_toast alerts_telegram telegram_chat_id alerts_ntfy ntfy_topic quiet_hours_enabled quiet_hours_start quiet_hours_end daily_digest_time vip_domains vip_emails"
         />
       </Box>
       <Box name="Encrypted credentials">
@@ -1236,7 +1258,10 @@ async function speak(text) {
   try {
     for (const part of text.split(/(?<=[.!?])\s+/).filter(Boolean)) {
       if (id !== sequence) return;
-      const blob = await api("voice/tts", { text: part });
+      const blob = await api("voice/tts", {
+        text: part,
+        ...(widget ? { voice: "bm_george" } : {}),
+      });
       if (id !== sequence) return;
       const url = URL.createObjectURL(blob);
       try {
@@ -1310,7 +1335,7 @@ function MicButton({ receive }) {
     <button
       type="button"
       disabled={busy}
-      className={recording ? "danger" : ""}
+      className={recording ? "danger mic-active" : ""}
       onClick={toggle}
     >
       {recording ? <Square /> : <Mic />}
@@ -1342,10 +1367,10 @@ function Chat() {
     [q, set] = state(""),
     [busy, wait] = state(false),
     end = ref();
-  effect(
-    () => end.current?.scrollIntoView({ block: "nearest" }),
-    [d?.messages.length],
-  );
+  effect(() => {
+    const history = end.current?.parentElement;
+    if (history) history.scrollTop = history.scrollHeight;
+  }, [d?.messages.length]);
   async function send(text, voice = false) {
     if (!text.trim() || busy) return;
     wait(true);
@@ -1401,7 +1426,9 @@ function Chat() {
       <div className="actions">
         <input
           disabled={busy}
-          placeholder={busy ? "Working…" : "Ask ColdPilot"}
+          placeholder={
+            busy ? "Working…" : widget ? "Ask JARVIS" : "Ask ColdPilot"
+          }
           value={q}
           onChange={(e) => set(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && send(q)}
@@ -1651,48 +1678,189 @@ function Notifications() {
       return;
     seen.current = a.id;
     if (s.alerts_toast) control("notify", a);
-    if (s.alerts_spoken && a.spoken_path)
-      api("alerts/" + a.id + "/speech")
-        .then((blob) => {
-          const url = URL.createObjectURL(blob),
-            player = new Audio(url);
-          player.onended = () => URL.revokeObjectURL(url);
-          return player.play();
-        })
-        .catch((e) => toast(e.message, true));
   }, [w, s]);
   return null;
 }
+function Jarvis({ voice, collapsed }) {
+  const [playing, setPlaying] = state(false),
+    [saving, save] = state(false),
+    player = ref(null),
+    fetching = ref(false),
+    enabled = ref(false);
+  enabled.current = voice?.enabled && !voice?.quiet;
+  function stop() {
+    player.current?.pause();
+    player.current = null;
+    setPlaying(false);
+  }
+  function play(count, volume) {
+    stop();
+    const sound = new Audio(count > 1 ? repliesClip : replyClip);
+    sound.volume = Math.min(1, Math.max(0, volume ?? 0.9));
+    player.current = sound;
+    setPlaying(true);
+    sound.onended = () => {
+      if (player.current === sound) stop();
+    };
+    sound.play().catch(() => {
+      if (player.current !== sound) return;
+      stop();
+      toast(
+        "Voice playback failed. Check your audio output and try Preview.",
+        true,
+      );
+    });
+  }
+  effect(
+    () => () => {
+      enabled.current = false;
+      player.current?.pause();
+    },
+    [],
+  );
+  effect(() => {
+    if (!enabled.current) stop();
+  }, [voice?.enabled, voice?.quiet]);
+  effect(() => {
+    if (
+      !voice?.pending ||
+      fetching.current ||
+      playing ||
+      document.querySelector(".widget .mic-active")
+    )
+      return;
+    fetching.current = true;
+    api("widget/reply-notice", {})
+      .then(({ count, volume }) => {
+        if (count && enabled.current) play(count, volume);
+      })
+      .catch((e) => toast(e.message, true))
+      .finally(() => {
+        fetching.current = false;
+      });
+  }, [voice]);
+  async function toggle() {
+    save(true);
+    if (voice.enabled) {
+      enabled.current = false;
+      stop();
+    }
+    await act("settings", { alerts_spoken: !voice.enabled }, "PATCH", () => {});
+    save(false);
+  }
+  const status = playing
+    ? "Speaking"
+    : !voice
+      ? "Connecting"
+      : !voice.enabled
+        ? "Voice muted"
+        : voice.quiet
+          ? "Quiet hours"
+          : "Reply alerts on";
+  return (
+    <div className="jarvis" hidden={collapsed}>
+      <div
+        className={"voice-emblem" + (playing ? " speaking" : "")}
+        aria-hidden="true"
+      >
+        <AudioLines />
+      </div>
+      <div className="voice-info">
+        <strong>JARVIS</strong>
+        <span className={enabled.current ? "online" : ""} role="status">
+          {status}
+        </span>
+      </div>
+      <button
+        aria-label={playing ? "Stop preview" : "Preview reply voice"}
+        disabled={!voice}
+        onClick={() => (playing ? stop() : play(1, voice.volume))}
+      >
+        {playing ? <Square /> : <Play />}
+        {playing ? "Stop" : "Preview"}
+      </button>
+      <button
+        disabled={!voice || saving}
+        aria-label="Spoken reply alerts"
+        aria-pressed={!!voice?.enabled}
+        title={voice?.enabled ? "Mute reply alerts" : "Enable reply alerts"}
+        onClick={toggle}
+      >
+        {voice?.enabled ? <Volume2 /> : <VolumeX />}
+      </button>
+    </div>
+  );
+}
 function Widget() {
-  const w = use("widget/state", 6000),
+  const w = use("widget/state", 4000),
     [bubble, set] = state(false);
   const toggle = () => {
     control("collapse", !bubble);
     set(!bubble);
   };
   return (
-    <div className={"widget " + (w?.flash ? "flash" : "")}>
+    <div
+      className={
+        "widget " + (w?.flash ? "flash " : "") + (bubble ? "collapsed" : "")
+      }
+    >
       <div className="row drag">
-        <button onClick={toggle}>{bubble ? <Send /> : "−"}</button>
+        {bubble && (
+          <button aria-label="Expand JARVIS" onClick={toggle}>
+            <AudioLines />
+          </button>
+        )}
         {!bubble && (
           <>
-            <b>ColdPilot · {w?.unread_important} important</b>
-            <button onClick={() => control("dock")}>Dock</button>
-            <button onClick={() => control("main", ["Dashboard"])}>
+            <b>
+              <Send /> ColdPilot
+            </b>
+            <button
+              aria-label="Collapse widget"
+              title="Collapse"
+              onClick={toggle}
+            >
+              <Minus />
+            </button>
+            <button
+              aria-label="Dock widget"
+              title="Dock"
+              onClick={() => control("dock")}
+            >
+              <PanelRight />
+            </button>
+            <button
+              aria-label="Open ColdPilot"
+              title="Open ColdPilot"
+              onClick={() => control("main", ["Dashboard"])}
+            >
               <PanelRightOpen />
             </button>
           </>
         )}
       </div>
+      <Jarvis voice={w?.jarvis} collapsed={bubble} />
       <div hidden={bubble}>
-        <p>
-          {w?.today.sent} sent · {w?.today.replies} replies · {w?.active_model}
-        </p>
-        <Switcher w={w} />
+        <div className="voice-stats">
+          <span title="Today">
+            {w?.today.sent ?? 0} sent · {w?.today.replies ?? 0} replies
+          </span>
+          <button onClick={() => control("main", ["Alerts"])}>
+            {w?.unread_important ?? 0} important
+          </button>
+          <button
+            onClick={() => control("main", ["Inbox", w?.jarvis?.thread_id])}
+          >
+            {w?.jarvis?.thread_id ? "Latest reply" : "Inbox"} <ArrowRight />
+          </button>
+        </div>
         {w?.latest_alert && (
-          <Alert a={w.latest_alert} go={(...args) => control("main", args)} />
+          <div className="voice-alert">
+            <Alert a={w.latest_alert} go={(...args) => control("main", args)} />
+          </div>
         )}
         <Chat />
+        <Switcher w={w} />
         {w?.campaigns.map((c) => (
           <Campaign key={c.id} c={c} />
         ))}

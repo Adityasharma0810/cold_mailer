@@ -23,6 +23,75 @@ app.on("browser-window-created", (_, w) => {
         'if(document.querySelector("[name=passphrase]")){document.querySelector("[name=passphrase]").value="isolated-pilot-tests";document.querySelector("form").requestSubmit()}',
       );
       await sleep(2100);
+      const widget = BrowserWindow.getAllWindows().find(
+        (win) => win !== w,
+      ).webContents;
+      widget.setAudioMuted(true);
+      const runWidget = (code) => widget.executeJavaScript(code);
+      await runWidget(`
+        window.clipEvents = [];
+        const playClip = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () {
+          this.addEventListener("ended", () => window.clipEvents.push(this.src), {once:true});
+          return playClip.call(this);
+        };
+        document.querySelector('[aria-label="Preview reply voice"]').click();
+      `);
+      await sleep(3400);
+      if (!(await runWidget("window.clipEvents[0]?.includes('reply-')")))
+        throw Error("Preview failed");
+      const toggle =
+        "document.querySelector('[aria-label=\"Spoken reply alerts\"]')";
+      if (await runWidget(toggle + '.getAttribute("aria-pressed")==="false"')) {
+        await runWidget(toggle + ".click()");
+        await sleep(600);
+      }
+      await sleep(300);
+      fs.writeFileSync(
+        ".cache/jarvis.png",
+        (await widget.capturePage()).toPNG(),
+      );
+      await runWidget(toggle + ".click()");
+      await sleep(600);
+      if (!(await runWidget('document.body.innerText.includes("Voice muted")')))
+        throw Error("Mute failed");
+      await runWidget(toggle + ".click()");
+      await sleep(600);
+      if (
+        !(await runWidget(
+          'document.body.innerText.includes("Reply alerts on")',
+        ))
+      )
+        throw Error("Unmute failed");
+      // Insert two test notices into the isolated demo profile, with no SMTP or IMAP activity.
+      require("child_process").execFileSync(
+        ".venv/Scripts/python.exe",
+        [
+          "-c",
+          `
+import sqlite3, uuid
+with sqlite3.connect(".cache/ui-test/data/coldpilot.db") as c:
+    for _ in range(2):
+        mid = uuid.uuid4().hex
+        c.execute("INSERT INTO messages(id,message_id,direction,created_at,reply_notice,is_read) VALUES (?,?,'in',datetime('now'),1,0)", (mid,mid))
+      `,
+        ],
+        { windowsHide: true },
+      );
+      await runWidget(
+        "document.querySelector('[aria-label=\"Collapse widget\"]').click()",
+      );
+      await sleep(8500);
+      await runWidget(
+        "document.querySelector('[aria-label=\"Expand JARVIS\"]').click()",
+      );
+      if (
+        !(await runWidget(
+          "window.clipEvents.length===2 && window.clipEvents[1]?.includes('replies-')",
+        ))
+      )
+        throw Error("Grouped announcement failed");
+      report("JARVIS preview, mute and collapsed reply playback passed");
       for (let i = 0; i < 14; i++) {
         await js(
           'document.querySelectorAll("aside button")[' + i + "].click()",

@@ -33,6 +33,9 @@ with subprocess.Popen([root/'resources/pilot/pilot.exe'],cwd=root,env=env,stdin=
             c.headers['X-ColdPilot']=token
             assert 'ColdPilot' in c.get('/').raise_for_status().text
             assert len(c.get('/assets/app.js').raise_for_status().content)>100000
+            for stem in ('reply', 'replies'):
+                clip=next((root/'resources/app/frontend/dist/assets').glob(stem+'-*.wav'))
+                assert c.get('/assets/'+clip.name).raise_for_status().content.startswith(b'RIFF')
             d=c.get('/api/dashboard').raise_for_status().json()
             assert not d['vault']['exists'] and d['dry_run'] and not d['counts']['leads'] and not d['accounts']
             print('Clean dashboard, vault, assets and session check OK',flush=True)
@@ -52,6 +55,9 @@ with subprocess.Popen([root/'resources/pilot/pilot.exe'],cwd=root,env=env,stdin=
             assert not (root/'windows-links.txt').exists()
             assert c.get('/api/data-folder/status').raise_for_status().json()['windows_links']==[]
             assert c.get('/api/settings').raise_for_status().json()['auto_reply_categories']==[]
+            jarvis=c.get('/api/widget/state').raise_for_status().json()['jarvis']
+            assert jarvis['enabled'] and not jarvis['pending']
+            assert c.post('/api/widget/reply-notice').raise_for_status().json()['count']==0
             voices=c.get('/api/voice/status').raise_for_status().json()
             assert all(e['installed'] for e in voices['stt']['engines']),voices
             speech=project/'.cache/speech-102/models'

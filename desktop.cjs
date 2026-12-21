@@ -92,9 +92,12 @@ function openWindow(small = false) {
     alwaysOnTop: small,
     skipTaskbar: small,
     show: false,
-    backgroundColor: "#f6f7fb",
+    backgroundColor: small ? "#091422" : "#f6f7fb",
     webPreferences: {
       backgroundThrottling: false,
+      autoplayPolicy: small
+        ? "no-user-gesture-required"
+        : "document-user-activation-required",
       preload: path.join(__dirname, "preload.cjs"),
       sandbox: true,
       contextIsolation: true,

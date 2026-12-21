@@ -12,6 +12,14 @@ Run ColdPilot-Setup-x64.exe and choose a new empty folder you can write to. Allo
 4. In Models & voice, download Kokoro for speech output or Piper for a smaller fallback. Speak starts a recording and Stop finishes it. The selected recognizer downloads its model on first use. Choose faster-whisper, Moonshine Tiny English or Parakeet TDT v2. The model size field applies to faster-whisper. Press Ctrl+Alt+Space to focus the widget. Hold the shortcut to record until Space is released, or tap it to toggle recording. The first download can take several minutes.
 5. Add your persona, sender identity, supporting facts and any attachments. Use Leads to discover or add companies, then find contacts. Add reviewed leads to a campaign and generate drafts. Save edits before approving. Only enable live sending when you are ready to deliver approved messages. Verify opt-outs and suppression before activation.
 
+## JARVIS reply alerts
+
+Open the widget and press **Preview** to hear the British English voice. The speaker button mutes or enables automatic reply announcements. New installations start with voice on. Existing settings are preserved. Control the volume in Models & voice and set quiet hours in Settings.
+
+When the app is running and unlocked, JARVIS announces new human replies to messages sent from the same account in ColdPilot. This also works with the widget collapsed or hidden. Replies that arrive together share one announcement. Open **Latest reply** to read the conversation. Mail arrives on the next mailbox check. Quiet hours silence even VIP announcements. Already read messages, old mail on initial sync, automated responses and unrelated inbox alerts stay silent.
+
+The two bundled clips were generated locally with Kokoro using a blend of its British English voices. No voice download is required for notifications. They never read the sender or email contents aloud. The microphone button still supports spoken assistant conversations when speech models are installed.
+
 ## Reviewing email
 
 Approval queues a message for delivery. Cancel delivery before editing an approved draft. Saving changes clears approval. Initial messages include persona files by default. Replies and follow-ups start without files. Check the recipient, message, files and warnings before approving. The Rejected tab lets you edit and recheck drafts.
