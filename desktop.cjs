@@ -73,6 +73,9 @@ for (const [k, s] of Object.entries({
   app.setPath(k, dir(s));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("disable-background-networking");
+// All HTML, CSS and JS come from the bundled loopback server. An upgrade
+// keeps the same URLs, so Chromium's disk cache can otherwise mask a new UI.
+app.commandLine.appendSwitch("disable-http-cache");
 const smoke =
     !app.isPackaged &&
     env.COLDPILOT_SMOKE === "1" &&
