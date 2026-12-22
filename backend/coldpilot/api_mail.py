@@ -15,6 +15,8 @@ from .api_common import as_bool, as_int, bg_enabled, ensure_dict, require_unlock
 from .campaigns import generate_reply_draft, get_draft, list_drafts
 from .classifier import CATEGORIES
 from .db import db, get_all_settings, log_app, new_id, one, rows, set_setting
+from .config import get_paths
+from .mail.reader import prepare_reader
 from .mail.watcher import WATCHER, apply_label_correction, check_account_once
 from .util import utcnow
 from .vault import VAULT
@@ -183,8 +185,8 @@ def inbox_threads(folder: str | None = None, unread: bool | None = None, categor
         where.append("t.importance>=?")
         params.append(min_importance)
     if q:
-        where.append("(t.subject LIKE ? OR t.company LIKE ? OR t.summary LIKE ? OR c.email LIKE ? OR c.name LIKE ? OR EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id AND (m.body_text LIKE ? OR m.subject LIKE ?)))")
-        params += [f"%{q}%"] * 7
+        where.append("(t.subject LIKE ? OR t.company LIKE ? OR t.summary LIKE ? OR c.email LIKE ? OR c.name LIKE ? OR EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id AND (m.body_text LIKE ? OR m.subject LIKE ? OR m.from_addr LIKE ?)))")
+        params += [f"%{q}%"] * 8
     if folder == "archived":
         where.append("t.status='archived'")
     elif folder is None or folder == "open":
@@ -219,6 +221,9 @@ def inbox_thread(thread_id: str) -> dict[str, Any]:
             c = one(conn, "SELECT * FROM classifications WHERE message_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (m["id"],))
             m["classification"] = c
         d = one(conn, "SELECT * FROM drafts WHERE thread_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (thread_id,))
+    raw_dir = get_paths().attachments / "raw"
+    for message in msgs:
+        prepare_reader(message, raw_dir)
     if d:
         for k in ("fact_check", "spam_check"):
             d[k] = _parse_json_field(d.get(k), {})

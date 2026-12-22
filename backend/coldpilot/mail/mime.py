@@ -10,7 +10,6 @@ import datetime as _dt
 import email
 import email.policy
 import email.utils
-import html
 import re
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -111,45 +110,61 @@ def base_subject(subject: str | None) -> str:
     return s
 
 
+_HIDDEN = re.compile(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|mso-hide\s*:\s*all|opacity\s*:\s*0(?:\.0+)?\s*(?:;|!|$))", re.I)
+_MARKUP = re.compile(r"^\s*(?:<!doctype\s+html|<(?:html|body|head|div|table|p|style)\b[^>]*>.*</(?:html|body|head|div|table|p|style)>)", re.I | re.S)
+
+
+def visible_html(markup: str) -> BeautifulSoup:
+    """Extract visible content without loading any resources. Never render this tree directly."""
+    soup = BeautifulSoup(markup, "html.parser")
+    for node in list(soup.find_all(True)):
+        if node.attrs is None:  # deleted with a parent
+            continue
+        if (node.name in {"script", "head", "title", "style", "template", "noscript", "svg",
+                          "object", "embed", "iframe", "canvas", "audio", "video", "input", "select", "textarea"}
+                or node.has_attr("hidden") or _HIDDEN.search(str(node.get("style", "")))):
+            node.decompose()
+        elif node.name == "img":
+            alt = str(node.get("alt", "")).strip()
+            tiny = any(str(node.get(k, "")).strip() in {"0", "1", "1px"} for k in ("width", "height"))
+            node.replace_with(" " + alt + " " if alt and not tiny else "")
+    return soup
+
+
 def _html_to_text(markup: str) -> str:
     try:
-        soup = BeautifulSoup(markup, "html.parser")
-        for tag in soup(["script", "style", "head", "title"]):
-            tag.decompose()
-        # Preserve line breaks for block elements.
+        soup = visible_html(markup)
         for br in soup.find_all("br"):
             br.replace_with("\n")
-        for block in soup.find_all(["p", "div", "li", "tr", "h1", "h2", "h3", "h4"]):
+        for block in soup.find_all(["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "blockquote"]):
+            block.insert_before("\n")
             block.append("\n")
-        text = soup.get_text()
-        text = html.unescape(text)
+        for cell in soup.find_all(["th", "td"]):
+            cell.append(" ")
+        text = re.sub(r"[\u200b\u00ad\u034f\ufeff\u2060]", "", soup.get_text())
         text = re.sub(r"[ \t\xa0]+", " ", text)
-        text = re.sub(r"\n\s*\n\s*\n+", "\n\n", text)
-        return "\n".join(line.rstrip() for line in text.splitlines()).strip()
-    except Exception:
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(line.strip() for line in text.splitlines())).strip()
+    except (ValueError, RecursionError, AssertionError):
         return re.sub(r"<[^>]+>", " ", markup)
 
 
 def _part_text(part: email.message.Message) -> str:
-    try:
-        content = part.get_content()  # type: ignore[attr-defined]
-        if isinstance(content, str):
-            return content
-        if isinstance(content, (bytes, bytearray)):
-            payload = part.get_payload(decode=True) or b""
-            charset = part.get_content_charset() or "utf-8"
-            return payload.decode(charset, errors="replace")
-    except Exception:
-        payload = part.get_payload(decode=True)
-        if isinstance(payload, (bytes, bytearray)):
-            charset = part.get_content_charset() or "utf-8"
+    """Decode MIME transfer encoding before resolving missing or inaccurate character sets."""
+    payload = part.get_payload(decode=True)
+    if not isinstance(payload, bytes):
+        return payload if isinstance(payload, str) else ""
+    charset = part.get_content_charset()
+    if not charset and part.get_content_type() == "text/html":
+        match = re.search(br"""<meta\b[^>]*?charset\s*=\s*["']?([\w.-]+)""", payload[:4096], re.I)
+        if match:
+            charset = match[1].decode("ascii")
+    for encoding in (charset, "utf-8-sig", "windows-1252"):
+        if encoding:
             try:
-                return payload.decode(charset, errors="replace")
-            except (LookupError, UnicodeDecodeError):
-                return payload.decode("utf-8", errors="replace")
-        if isinstance(payload, str):
-            return payload
-    return ""
+                return payload.decode(encoding).removeprefix("\ufeff")
+            except (UnicodeError, LookupError, ValueError):
+                pass
+    return payload.decode("utf-8", errors="replace")
 
 
 def _delivery_status_failures(msg: email.message.Message) -> list[str]:
@@ -316,32 +331,45 @@ def detect_complaint(msg: email.message.Message, body_text: str = "") -> bool:
 
 
 def extract_body(msg: email.message.Message) -> tuple[str, str]:
-    """Return (plain_text, html).  Prefers text/plain, falls back to HTML converted to text."""
-    plain_parts: list[str] = []
-    html_parts: list[str] = []
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.is_multipart():
-                continue
-            disp = str(part.get("Content-Disposition", "") or "").lower()
-            if "attachment" in disp:
-                continue
-            ctype = part.get_content_type()
-            if ctype == "text/plain":
-                plain_parts.append(_part_text(part))
-            elif ctype == "text/html":
-                html_parts.append(_part_text(part))
-    else:
-        ctype = msg.get_content_type()
-        if ctype == "text/html":
-            html_parts.append(_part_text(msg))
-        elif ctype == "text/plain":
-            plain_parts.append(_part_text(msg))
-    html_text = "\n".join(html_parts)
-    plain = "\n".join(p for p in plain_parts if p).strip()
-    if not plain and html_text:
-        plain = _html_to_text(html_text)
-    return plain, html_text
+    """Choose body alternatives, skipping attachments and their complete subtrees."""
+    def visit(part: email.message.Message) -> tuple[str, str]:
+        if part.get_content_disposition() == "attachment" or part.get_content_maintype() == "message":
+            return "", ""
+        kind = part.get_content_type()
+        if part.is_multipart():
+            children = part.get_payload()
+            if kind == "multipart/related":
+                start = part.get_param("start")
+                root = next((p for p in children if start and p.get("Content-ID") == start), None)
+                if root is not None:
+                    return visit(root)
+                for child in children:
+                    result = visit(child)
+                    if any(result):
+                        return result
+                return "", ""
+            pairs = [visit(child) for child in children]
+            if kind == "multipart/alternative":
+                # MIME alternatives are ordered from least to most faithful.
+                return (next((text for text, _ in reversed(pairs) if text), ""),
+                        next((rich for _, rich in reversed(pairs) if rich), ""))
+            parts = [(text, rich) for text, rich in pairs if text or rich]
+            if len(parts) == 1:
+                return parts[0]
+            if not parts:
+                return "", ""
+            # Mixed messages may interleave HTML and plain text around attachments.
+            from html import escape
+            plain = "\n\n".join(text or _html_to_text(rich) for text, rich in parts)
+            rich = "\n".join(rich or "<pre>" + escape(text) + "</pre>" for text, rich in parts) if any(h for _, h in parts) else ""
+            return plain, rich
+        if kind not in ("text/plain", "text/html") or (part.get_filename() and part.get_content_disposition() != "inline"):
+            return "", ""
+        text = _part_text(part).replace("\r\n", "\n").replace("\r", "\n").strip()
+        return ("", text) if kind == "text/html" or _MARKUP.match(text) else (text, "")
+
+    plain, rich = visit(msg)
+    return plain or (_html_to_text(rich) if rich else ""), rich
 
 
 def parse_raw_email(raw: bytes | str, *, include_body: bool = True) -> dict[str, Any]:

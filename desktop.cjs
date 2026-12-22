@@ -294,6 +294,37 @@ else {
       }
       if (action === "collapse")
         widget.setSize(...(arg ? [70, 70] : [392, 600]));
+      if (
+        action === "mail-link" &&
+        typeof arg === "string" &&
+        arg.length <= 8192
+      ) {
+        let url;
+        try {
+          url = new URL(arg);
+        } catch {
+          return;
+        }
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          url.username ||
+          url.password
+        )
+          return;
+        const response = dialog.showMessageBoxSync(
+          BrowserWindow.fromWebContents(e.sender),
+          {
+            type: "question",
+            title: "Open email link",
+            message: "Open " + url.host + " in your browser?",
+            detail: url.href,
+            buttons: ["Cancel", "Open in browser"],
+            defaultId: 0,
+            cancelId: 0,
+          },
+        );
+        if (response === 1) shell.openExternal(url.href);
+      }
       if (action === "google-settings") {
         const pages = new Map([
           ["passwords", "https://myaccount.google.com/apppasswords"],

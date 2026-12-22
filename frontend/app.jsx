@@ -45,6 +45,7 @@ import {
   Maximize2,
   Minimize2,
 } from "lucide-react";
+import { MessageReader, displayDate } from "./mail";
 import { startOrb } from "./orb";
 import replyClip from "./reply.wav";
 import repliesClip from "./replies.wav";
@@ -288,7 +289,15 @@ function Alert({ a, go }) {
 }
 function Conversation({ t, go, preview = false }) {
   const sender =
-    t.company || t.contact_name || t.contact_email || "Unknown sender";
+    t.latest_from
+      ?.replace(/\s*<[^<>]*>\s*$/, "")
+      .replace(/^"|"$/g, "")
+      .trim() ||
+    t.latest_from?.replace(/[<>]/g, "").trim() ||
+    t.contact_name ||
+    t.company ||
+    t.contact_email ||
+    "Unknown sender";
   const initials = sender
     .trim()
     .split(/\s+/)
@@ -312,8 +321,16 @@ function Conversation({ t, go, preview = false }) {
           {sender}
         </b>
         <span>{t.subject || "(No subject)"}</span>
-        {preview && <small>{t.summary || t.latest_snippet}</small>}
+        {preview && (
+          <small>
+            {(t.latest_snippet || t.summary || "")
+              .replace(/https?:\/\/[^\s<>]{45,}/gi, "[link]")
+              .replace(/<[^>]+>/g, " ")
+              .replace(/\s+/g, " ")}
+          </small>
+        )}
       </span>
+      {preview && <time>{displayDate(t.last_message_at, true)}</time>}
       {preview && t.category && (
         <em>
           {t.category} {t.importance}
@@ -394,12 +411,49 @@ function Dashboard({ d, go }) {
   );
 }
 function Mail({ id, go }) {
-  const data = use("inbox/threads", 15000),
-    [q, search] = state(""),
-    [unread, filter] = state(false);
-  return id ? (
-    <Thread id={id} go={go} />
-  ) : (
+  const [query, search] = state(""),
+    [filter, setFilter] = state(""),
+    [unread, onlyUnread] = state(false),
+    [offset, page] = state(0);
+  const limit = 50;
+  effect(() => {
+    const timer = setTimeout(() => {
+      setFilter(query.trim());
+      page(0);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const data = use(
+    "inbox/threads?" +
+      new URLSearchParams({ q: filter, limit, offset, unread }),
+    15000,
+  );
+  effect(() => {
+    if (data && offset && offset >= data.total)
+      page(Math.max(0, offset - limit));
+  }, [data, offset]);
+  function move(next) {
+    page(next);
+    window.scrollTo(0, 0);
+  }
+  if (id) return <Thread key={id} id={id} go={go} />;
+  const pages = data && data.total > limit && (
+    <div className="pagination">
+      <small>
+        {offset + 1}–{offset + data.threads.length} of {data.total}
+      </small>
+      <button disabled={!offset} onClick={() => move(offset - limit)}>
+        Previous
+      </button>
+      <button
+        disabled={offset + limit >= data.total}
+        onClick={() => move(offset + limit)}
+      >
+        Next
+      </button>
+    </div>
+  );
+  return (
     <Box
       name="Conversations"
       action={
@@ -418,9 +472,9 @@ function Mail({ id, go }) {
       <div className="actions">
         <input
           type="search"
-          aria-label="Search conversations"
-          placeholder="Search conversations"
-          value={q}
+          aria-label="Search all conversations"
+          placeholder="Search sender, subject or message"
+          value={query}
           onChange={(e) => search(e.target.value)}
         />
         <div className="segments">
@@ -428,39 +482,30 @@ function Mail({ id, go }) {
             <button
               key={label}
               aria-pressed={!!i === unread}
-              onClick={() => filter(!!i)}
+              onClick={() => {
+                onlyUnread(!!i);
+                page(0);
+              }}
             >
               {label}
             </button>
           ))}
         </div>
+        {pages}
       </div>
       <List
         empty={
-          q
+          filter
             ? "No matching conversations."
             : unread
               ? "No unread conversations."
               : "No conversations yet."
         }
-        items={data?.threads.filter(
-          (t) =>
-            (!unread || t.unread) &&
-            [
-              t.subject,
-              t.company,
-              t.summary,
-              t.contact_name,
-              t.contact_email,
-              t.latest_snippet,
-            ]
-              .join(" ")
-              .toLowerCase()
-              .includes(q.toLowerCase()),
-        )}
+        items={data?.threads}
       >
         {(t) => <Conversation t={t} go={go} preview />}
       </List>
+      {pages}
     </Box>
   );
 }
@@ -469,16 +514,19 @@ function Thread({ id, go }) {
     d = use(path);
   return (
     <>
-      <button onClick={() => go("Inbox")}>← All conversations</button>
+      <button className="back-mail" onClick={() => go("Inbox")}>
+        ← All conversations
+      </button>
       <Box
-        name={d?.thread.subject}
+        name={d?.thread.subject || "(No subject)"}
         action={<button onClick={() => act(path + "/read")}>Mark read</button>}
       >
-        <List items={d?.messages}>
+        <List
+          items={d?.messages.slice().reverse()}
+          empty="There are no saved messages in this conversation."
+        >
           {(m) => (
-            <>
-              <b>{m.from_addr}</b> · {m.date}
-              <p className="body">{m.body_text}</p>
+            <MessageReader message={m} latest={m.id === d.messages.at(-1)?.id}>
               {m.direction === "in" && (
                 <details>
                   <summary>Fix this label</summary>
@@ -489,7 +537,7 @@ function Thread({ id, go }) {
                   />
                 </details>
               )}
-            </>
+            </MessageReader>
           )}
         </List>
       </Box>
@@ -2291,7 +2339,7 @@ function App() {
             {d.kill_switch ? "Resume" : "Kill switch"}
           </button>
         </header>
-        <div className="view" key={page + id}>
+        <div className="view" key={page === "Inbox" ? page : page + id}>
           <Page d={d} id={id} go={go} />
         </div>
       </main>

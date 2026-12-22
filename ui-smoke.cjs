@@ -158,6 +158,7 @@ with sqlite3.connect(".cache/ui-test/data/coldpilot.db") as c:
     c.execute("DELETE FROM daily_stats WHERE account_id='chart-demo'")
     for i,(sent,replies) in enumerate([(42,11),(32,8),(37,12),(21,3),(29,9),(18,4),(11,2)]):
         c.execute("INSERT INTO daily_stats(day, account_id,sent,replies) VALUES(date('now',?), 'chart-demo', ?,?)", ("-%d day"%i,sent,replies))
+    c.execute("UPDATE messages SET body_html=? WHERE id=(SELECT id FROM messages WHERE direction='in' AND thread_id IS NOT NULL ORDER BY date DESC LIMIT 1)", ("""<html><body><style>.x{color:red}</style><div style="display:none">Hidden preview</div><p>Hi Alex,</p><p>Thanks for sharing your work. Could we talk for <b>20 minutes on Thursday</b>?</p><ul><li>What time works for you?</li><li>When would you be able to start?</li></ul><p><a href="https://example.org/calendar">View available times</a></p><p>Best,<br>Maya</p><img src="https://example.org/pixel"><script>window.invalidMail=true</script></body></html>""",))
     for _ in range(2):
         mid = uuid.uuid4().hex
         c.execute("INSERT INTO messages(id,message_id,direction,created_at,reply_notice,is_read) VALUES (?,?,'in',datetime('now'),1,0)", (mid,mid))
@@ -175,6 +176,12 @@ with sqlite3.connect(".cache/ui-test/data/coldpilot.db") as c:
         (await widget.capturePage()).toPNG(),
       );
       await sleep(7700);
+      report(
+        "Widget state before expanding",
+        await runWidget(
+          'JSON.stringify([innerWidth, document.querySelector(".bubble-orb")?.ariaLabel,window.clipEvents?.length])',
+        ),
+      );
       await runWidget(
         "document.querySelector('[aria-label=\"Expand JARVIS\"]').click()",
       );
@@ -237,7 +244,31 @@ with sqlite3.connect(".cache/ui-test/data/coldpilot.db") as c:
           w.setSize(...size);
           report("Dashboard controls passed");
         }
-        if (i === 1) await capture("mail");
+        if (i === 1) {
+          await capture("mail");
+          await js('document.querySelector(".conversation").click()');
+          await sleep(950);
+          if (
+            !(await js(
+              'document.querySelector(".mail-body strong")?.innerText.includes("20 minutes") && !!document.querySelector(".mail-link") && !window.invalidMail && !document.querySelector(".mail-body img,.mail-body script") && !document.body.innerText.includes("Hidden preview")',
+            ))
+          )
+            throw Error("Mail rendering");
+          await capture("reader");
+          await js(
+            'document.querySelector(".reader-options button:last-child").click()',
+          );
+          await sleep(150);
+          if (
+            !(await js(
+              'document.querySelector(".mail-body.plain")?.innerText.length>10',
+            ))
+          )
+            throw Error("Plain text");
+          await js('document.querySelector(".back-mail").click()');
+          await sleep(250);
+          report("Mail reader and plain text passed");
+        }
         if (i === 7) await capture("assistant");
         if (i === 9) await capture("accounts");
       }

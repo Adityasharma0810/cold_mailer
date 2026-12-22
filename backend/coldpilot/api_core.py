@@ -567,6 +567,7 @@ def dashboard() -> dict[str, Any]:
         today_row = one(conn, "SELECT COALESCE(SUM(sent),0) AS sent, COALESCE(SUM(replies),0) AS replies, COALESCE(SUM(bounces),0) AS bounces, COALESCE(SUM(complaints),0) AS complaints FROM daily_stats WHERE day=?", (today,)) or {}
         recent_alerts = rows(conn, "SELECT * FROM alerts WHERE kind!='digest' ORDER BY created_at DESC, rowid DESC LIMIT 8")
         recent_threads = rows(conn, """SELECT t.*, c.name AS contact_name, c.email AS contact_email,
+                                             (SELECT m.from_addr FROM messages m WHERE m.thread_id=t.id ORDER BY m.date DESC, m.rowid DESC LIMIT 1) AS latest_from,
                                              (SELECT snippet FROM messages m WHERE m.thread_id=t.id ORDER BY m.date DESC, m.rowid DESC LIMIT 1) AS latest_snippet,
                                              (SELECT COUNT(*) FROM messages m WHERE m.thread_id=t.id AND m.is_read=0 AND m.direction='in') AS unread_messages
                                       FROM threads t LEFT JOIN contacts c ON c.id=t.contact_id ORDER BY t.last_seen DESC, t.last_message_at DESC, t.rowid DESC LIMIT 8""".replace("t.last_seen DESC,", ""))
