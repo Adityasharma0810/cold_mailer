@@ -73,7 +73,12 @@ for (const [k, s] of Object.entries({
   app.setPath(k, dir(s));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("disable-background-networking");
-const origin = "http://127.0.0.1:17850",
+const smoke =
+    !app.isPackaged &&
+    env.COLDPILOT_SMOKE === "1" &&
+    env.COLDPILOT_DEMO === "1",
+  port = smoke ? 17857 : 17850,
+  origin = "http://127.0.0.1:" + port,
   token = crypto.randomBytes(32).toString("hex");
 let main,
   widget,
@@ -92,7 +97,7 @@ function openWindow(small = false) {
     alwaysOnTop: small,
     skipTaskbar: small,
     show: false,
-    backgroundColor: small ? "#100f10" : "#f6f7fb",
+    backgroundColor: small ? "#100f10" : "#0d1017",
     webPreferences: {
       backgroundThrottling: false,
       autoplayPolicy: small
@@ -134,7 +139,8 @@ function launch() {
       COLDPILOT_WINDOWS_LINKS: JSON.stringify(installedLinks),
       COLD_PILOT_FRONTEND_DIR: path.join(__dirname, "frontend", "dist"),
       COLDPILOT_SESSION: token,
-      BACKEND_PORT: "17850",
+      BACKEND_PORT: String(port),
+      COLDPILOT_SMOKE: smoke ? "1" : "",
     },
   });
   fs.closeSync(log);
@@ -197,7 +203,9 @@ function launch() {
     else {
       dialog.showErrorBox(
         "ColdPilot",
-        "Backend failed to start. Check logs/sidecar.log and port 17850.",
+        "Backend failed to start. Check logs/sidecar.log and port " +
+          port +
+          ".",
       );
       app.quit();
     }

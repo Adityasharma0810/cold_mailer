@@ -6,6 +6,12 @@ import React, {
 import { createRoot } from "react-dom/client";
 import {
   Send,
+  Sun,
+  Moon,
+  Search,
+  Sparkles,
+  CircleAlert,
+  CircleCheck,
   Inbox,
   Bell,
   Users,
@@ -43,6 +49,7 @@ import { startOrb } from "./orb";
 import replyClip from "./reply.wav";
 import repliesClip from "./replies.wav";
 import "./style.css";
+import { Flight, Overview, ActivityChart, Checklist, Jump } from "./flight";
 const pages = {
   Dashboard: LayoutDashboard,
   Inbox: Inbox,
@@ -197,7 +204,9 @@ function Box({ name, children, action }) {
 }
 function List({ items, empty = "Nothing here yet", children }) {
   return !items ? (
-    <p>Loading…</p>
+    <p className="loading" role="status">
+      Loading…
+    </p>
   ) : items.length ? (
     items.map((a, i) => (
       <div className="item" key={a.id || i}>
@@ -205,7 +214,10 @@ function List({ items, empty = "Nothing here yet", children }) {
       </div>
     ))
   ) : (
-    <p>{empty}</p>
+    <p className="empty">
+      <Inbox />
+      {empty}
+    </p>
   );
 }
 function Info({ value }) {
@@ -274,58 +286,71 @@ function Alert({ a, go }) {
     </>
   );
 }
+function Conversation({ t, go, preview = false }) {
+  const sender =
+    t.company || t.contact_name || t.contact_email || "Unknown sender";
+  const initials = sender
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase();
+  return (
+    <button className="conversation" onClick={() => go("Inbox", t.id)}>
+      <span
+        className={
+          "avatar " +
+          ["gold", "mint", "purple", "blue"][sender.charCodeAt(0) % 4]
+        }
+      >
+        {initials}
+      </span>
+      <span>
+        <b>
+          {!!t.unread && <i />}
+          {sender}
+        </b>
+        <span>{t.subject || "(No subject)"}</span>
+        {preview && <small>{t.summary || t.latest_snippet}</small>}
+      </span>
+      {preview && t.category && (
+        <em>
+          {t.category} {t.importance}
+        </em>
+      )}
+      <ChevronRight />
+    </button>
+  );
+}
 function Dashboard({ d, go }) {
-  const c = d.counts,
-    trend = d.trend.slice(-7),
-    max = Math.max(1, ...trend.map((t) => t.sent + t.replies));
+  const profile = use("personas")?.personas.find((p) => p.is_default);
+  const name = profile?.full_name?.trim().split(/\s+/)[0];
   return (
     <>
-      <div className="stats">
-        {[
-          ["Sent today", c.sent_today, "Analytics"],
-          ["Replies today", c.replies_today, "Inbox"],
-          ["Awaiting review", c.pending_approvals, "Approval queue"],
-          ["Leads", c.leads, "Leads"],
-        ].map(([k, v, p]) => (
-          <button key={k} onClick={() => go(p)}>
-            <span>
-              {k}
-              <ChevronRight />
-            </span>
-            <strong>{v}</strong>
-          </button>
-        ))}
-      </div>
-      <div className="grid">
+      <Overview d={d} go={go} name={name} />
+      <div className="home-columns">
+        <ActivityChart d={d} />
+        <Checklist d={d} go={go} />
         <div>
           <Box
-            name="Outreach activity"
-            action={<small>Last 7 active days</small>}
+            name="Recent conversations"
+            action={
+              <button className="link" onClick={() => go("Inbox")}>
+                Inbox <ArrowRight />
+              </button>
+            }
           >
-            <div className="chart">
-              {trend.length ? (
-                trend.map((t) => (
-                  <div key={t.day}>
-                    <small>
-                      {t.sent} / {t.replies}
-                    </small>
-                    <i
-                      style={{
-                        height: (118 * t.replies) / max,
-                        background: "#21b69b",
-                      }}
-                    />
-                    <i style={{ height: (118 * t.sent) / max }} />
-                    <small>{t.day.slice(5)}</small>
-                  </div>
-                ))
-              ) : (
-                <p>Sent mail and replies will appear here.</p>
-              )}
-            </div>
-            <div className="legend">
-              ● Sent　<span>● Replies</span>
-            </div>
+            <List
+              items={d.recent_threads}
+              empty={
+                d.accounts.length
+                  ? "No conversations yet."
+                  : "Connect an account to watch for replies."
+              }
+            >
+              {(t) => <Conversation t={t} go={go} />}
+            </List>
           </Box>
           <Box
             name="Campaigns"
@@ -336,41 +361,23 @@ function Dashboard({ d, go }) {
               </button>
             }
           >
-            <List items={d.campaigns}>{(a) => <Campaign c={a} />}</List>
-          </Box>
-          <Box name="Recent conversations">
             <List
-              items={d.recent_threads}
-              empty="Connect an account to watch for replies."
+              items={d.campaigns}
+              empty="Create a campaign to organize your outreach."
             >
-              {(t) => (
-                <button className="link" onClick={() => go("Inbox", t.id)}>
-                  {t.subject}
-                </button>
-              )}
+              {(c) => <Campaign c={c} />}
             </List>
           </Box>
         </div>
         <div>
-          <Box name="Workspace setup">
-            {[
-              ["Accounts", d.accounts.length, "Connect an account"],
-              [
-                "Models & voice",
-                d.models.slots.assistant.running,
-                "Load a local model",
-              ],
-              ["Persona", d.onboarding_complete, "Add your persona"],
-              ["Leads", c.leads, "Find leads"],
-            ].map(([p, ok, label]) => (
-              <button className="setup" key={p} onClick={() => go(p)}>
-                {ok ? <Check color="#15977b" /> : <span className="circle" />}
-                {label}
-                <ChevronRight />
+          <Box
+            name="Priority alerts"
+            action={
+              <button className="link" onClick={() => go("Alerts")}>
+                All alerts <ArrowRight />
               </button>
-            ))}
-          </Box>
-          <Box name="Priority alerts">
+            }
+          >
             <List
               items={d.recent_alerts.slice(0, 3)}
               empty="No important mail yet."
@@ -388,7 +395,8 @@ function Dashboard({ d, go }) {
 }
 function Mail({ id, go }) {
   const data = use("inbox/threads", 15000),
-    [q, search] = state("");
+    [q, search] = state(""),
+    [unread, filter] = state(false);
   return id ? (
     <Thread id={id} go={go} />
   ) : (
@@ -407,32 +415,51 @@ function Mail({ id, go }) {
         </button>
       }
     >
-      <input
-        placeholder="Search conversations"
-        value={q}
-        onChange={(e) => search(e.target.value)}
-      />
+      <div className="actions">
+        <input
+          type="search"
+          aria-label="Search conversations"
+          placeholder="Search conversations"
+          value={q}
+          onChange={(e) => search(e.target.value)}
+        />
+        <div className="segments">
+          {["All", "Unread"].map((label, i) => (
+            <button
+              key={label}
+              aria-pressed={!!i === unread}
+              onClick={() => filter(!!i)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <List
-        items={data?.threads.filter((t) =>
-          [t.subject, t.company, t.summary, t.contact_email]
-            .join(" ")
-            .toLowerCase()
-            .includes(q.toLowerCase()),
+        empty={
+          q
+            ? "No matching conversations."
+            : unread
+              ? "No unread conversations."
+              : "No conversations yet."
+        }
+        items={data?.threads.filter(
+          (t) =>
+            (!unread || t.unread) &&
+            [
+              t.subject,
+              t.company,
+              t.summary,
+              t.contact_name,
+              t.contact_email,
+              t.latest_snippet,
+            ]
+              .join(" ")
+              .toLowerCase()
+              .includes(q.toLowerCase()),
         )}
       >
-        {(t) => (
-          <>
-            <div className="row">
-              <button className="link" onClick={() => go("Inbox", t.id)}>
-                {t.company} · {t.subject}
-              </button>
-              <em>
-                {t.category} {t.importance}
-              </em>
-            </div>
-            <p>{t.summary || t.latest_snippet}</p>
-          </>
-        )}
+        {(t) => <Conversation t={t} go={go} preview />}
       </List>
     </Box>
   );
@@ -1063,10 +1090,10 @@ function Analytics() {
         <>
           <div className="stats">
             {["sent", "replies", "positive_replies", "bounces"].map((k) => (
-              <button key={k}>
+              <div key={k}>
                 {title(k)}
                 <strong>{d[k]}</strong>
-              </button>
+              </div>
             ))}
           </div>
           <List
@@ -1475,7 +1502,7 @@ function Chat() {
   effect(() => {
     const history = end.current?.parentElement;
     if (history) history.scrollTop = history.scrollHeight;
-  }, [d?.messages.length]);
+  }, [d?.messages.length, busy]);
   async function send(text, voice = false) {
     if (!text.trim() || busy) return;
     wait(true);
@@ -1490,11 +1517,22 @@ function Chat() {
     if (res && voice) speak(res.reply);
   }
   return (
-    <Box name={widget ? "" : "Assistant"} action={<Switcher w={w} />}>
+    <Box
+      name={
+        widget ? (
+          ""
+        ) : (
+          <span className="assistant-title">
+            {!!d?.messages.length && <Orb small speaking={busy} />}JARVIS
+          </span>
+        )
+      }
+      action={<Switcher w={w} />}
+    >
       <div className="history">
         {!d?.messages.length && (
           <>
-            <Bot size={28} />
+            {widget ? <Bot size={28} /> : <Orb />}
             <h3>What would you like to check?</h3>
             {[
               "Did I get any replies?",
@@ -1514,6 +1552,11 @@ function Chat() {
               {m.content}
             </p>
           ))}
+        {busy && (
+          <div role="status" className="loading">
+            Thinking…
+          </div>
+        )}
         <div ref={end} />
       </div>
       {d?.pending && (
@@ -1531,9 +1574,7 @@ function Chat() {
       <div className="actions">
         <input
           disabled={busy}
-          placeholder={
-            busy ? "Working…" : widget ? "Ask JARVIS" : "Ask ColdPilot"
-          }
+          placeholder={busy ? "Working…" : "Ask JARVIS"}
           value={q}
           onChange={(e) => set(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && send(q)}
@@ -2017,7 +2058,34 @@ const views = [
   Config,
   Logs,
 ];
+function usePreference(key, initial) {
+  const [value, set] = state(() => localStorage.getItem(key) || initial);
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset[key] = value;
+  }, [key, value]);
+  effect(() => {
+    const sync = (e) => {
+      if (e.key === key) set(e.newValue || initial);
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [key, initial]);
+  return [
+    value,
+    (next) => {
+      localStorage.setItem(key, next);
+      set(next);
+    },
+  ];
+}
 function App() {
+  const [theme, setTheme] = usePreference("theme", "dark"),
+    [motion, setMotion] = usePreference(
+      "motion",
+      matchMedia("(prefers-reduced-motion: reduce)").matches ? "off" : "on",
+    ),
+    [jump, toggleJump] = state(false);
+
   effect(() => {
     const channel = new BroadcastChannel("coldpilot-session");
     const changed = (event) => {
@@ -2048,13 +2116,28 @@ function App() {
       window.scrollTo(0, 0);
     };
   effect(() => desktop?.listen("navigate", (args) => go(...args)), []);
+  effect(() => {
+    if (widget || !d?.vault.unlocked) {
+      toggleJump(false);
+      return;
+    }
+    const shortcut = (e) => {
+      if (e.ctrlKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (!e.repeat) toggleJump((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [d?.vault.unlocked]);
   const Page = views[Object.keys(pages).indexOf(page)];
   const notice = message && (
     <button
       className={"toast " + (message.bad ? "danger" : "")}
       onClick={() => msg(null)}
     >
-      {message.text}
+      {message.bad ? <CircleAlert /> : <CircleCheck />}
+      <span role="status">{message.text}</span>
       <X />
     </button>
   );
@@ -2063,6 +2146,9 @@ function App() {
     return (
       <div className="gate">
         <Box>
+          <div className="gate-art">
+            <Flight />
+          </div>
           <div className="logo">
             <Send /> ColdPilot
           </div>
@@ -2096,38 +2182,84 @@ function App() {
   return (
     <>
       <Notifications />
+      {jump && (
+        <Jump d={d} pages={pages} go={go} close={() => toggleJump(false)} />
+      )}
       <aside>
         <div className="logo">
           <Send /> ColdPilot
         </div>
-        {Object.entries(pages).map(([p, Icon], i) => (
-          <React.Fragment key={p}>
-            {[0, 4, 8].includes(i) && (
-              <small>
-                {{ 0: "Workspace", 4: "Outreach", 8: "Configuration" }[i]}
-              </small>
-            )}
-            <button
-              className={p === page ? "active" : ""}
-              onClick={() => go(p)}
-            >
-              <Icon />
-              {p}
-              {p === "Approval queue" && !!d.counts.pending_approvals && (
-                <em>{d.counts.pending_approvals}</em>
+        <nav>
+          {Object.entries(pages).map(([p, Icon], i) => (
+            <React.Fragment key={p}>
+              {[0, 4, 8].includes(i) && (
+                <small>
+                  {{ 0: "Workspace", 4: "Outreach", 8: "Configuration" }[i]}
+                </small>
               )}
-            </button>
-          </React.Fragment>
-        ))}
-        <button onClick={() => act("vault/lock")}>
-          <Lock />
-          Lock vault
-        </button>
+              <button
+                aria-current={p === page ? "page" : undefined}
+                className={p === page ? "active" : ""}
+                onClick={() => go(p)}
+              >
+                <Icon />
+                {p}
+                {p === "Inbox" && !!d.counts.unread_threads && (
+                  <em>{d.counts.unread_threads}</em>
+                )}
+                {p === "Approval queue" && !!d.counts.pending_approvals && (
+                  <em>{d.counts.pending_approvals}</em>
+                )}
+              </button>
+            </React.Fragment>
+          ))}
+        </nav>
+        <div className="preferences">
+          <button
+            title={theme === "dark" ? "Use light theme" : "Use dark theme"}
+            aria-label="Light theme"
+            aria-pressed={theme === "light"}
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
+            {theme === "dark" ? <Sun /> : <Moon />}
+          </button>
+          <button
+            title={motion === "on" ? "Reduce motion" : "Enable animations"}
+            aria-label="Animations"
+            aria-pressed={motion === "on"}
+            onClick={() => setMotion(motion === "on" ? "off" : "on")}
+          >
+            <Sparkles />
+          </button>
+          <button onClick={() => act("vault/lock")}>
+            <Lock />
+            Lock vault
+          </button>
+        </div>
       </aside>
       <main>
         <header>
           <h1>{page}</h1>
-          <button onClick={refresh} title="Refresh">
+          <button
+            className="jump-trigger"
+            onClick={() => toggleJump(true)}
+            title="Quick navigation (Ctrl K)"
+          >
+            <Search />
+            <span>Jump to…</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button
+            onClick={(e) => {
+              if (motion === "on")
+                e.currentTarget.firstElementChild.animate(
+                  [{ transform: "rotate(0)" }, { transform: "rotate(360deg)" }],
+                  500,
+                );
+              refresh();
+            }}
+            title="Refresh"
+          >
             <RefreshCw />
           </button>
           <button onClick={() => control("widget")}>
@@ -2159,7 +2291,9 @@ function App() {
             {d.kill_switch ? "Resume" : "Kill switch"}
           </button>
         </header>
-        <Page key={page + id} d={d} id={id} go={go} />
+        <div className="view" key={page + id}>
+          <Page d={d} id={id} go={go} />
+        </div>
       </main>
       {notice}
     </>

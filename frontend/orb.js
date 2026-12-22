@@ -75,6 +75,12 @@ export function startOrb(canvas, small, isSpeaking) {
   function render(now) {
     id = requestAnimationFrame(render);
     if (document.hidden || now - last < (small ? 45 : 31)) return;
+    if (
+      document.documentElement.dataset.motion === "off" &&
+      last &&
+      desiredSize === canvas.width
+    )
+      return;
     if (desiredSize && desiredSize !== canvas.width) {
       canvas.width = canvas.height = desiredSize;
       glow.width = glow.height = Math.max(10, Math.round(desiredSize / 9));

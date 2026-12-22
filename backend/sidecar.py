@@ -25,7 +25,9 @@ def run():
         async def startup(self, sockets=None):
             await super().startup(sockets)
             print("COLDPILOT_READY", flush=True)
-    server = Server(uvicorn.Config(app, host="127.0.0.1", port=17850, access_log=False, log_level="warning"))
+    # Never compete with the user's running mailbox during the desktop smoke test.
+    port = 17857 if os.environ.get("COLDPILOT_SMOKE") == "1" and os.environ.get("COLDPILOT_DEMO") == "1" else 17850
+    server = Server(uvicorn.Config(app, host="127.0.0.1", port=port, access_log=False, log_level="warning"))
     def monitor():
         if os.name == "nt":
             import ctypes

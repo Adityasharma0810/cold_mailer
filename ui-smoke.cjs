@@ -17,7 +17,15 @@ app.on("browser-window-created", (_, w) => {
     if (w.getMinimumSize()[0] < 100) return;
     try {
       const js = (s) => wc.executeJavaScript(s);
+      const capture = async (name) =>
+        fs.writeFileSync(
+          ".cache/" + name + ".png",
+          (await wc.capturePage())
+            .resize({ width: Math.min(1250, w.getSize()[0]) })
+            .toPNG(),
+        );
       await sleep(1100);
+      await capture("gate");
       report(await js("document.body.innerText.slice(0,150)"));
       await js(
         'if(document.querySelector("[name=passphrase]")){document.querySelector("[name=passphrase]").value="isolated-pilot-tests";document.querySelector("form").requestSubmit()}',
@@ -56,7 +64,27 @@ app.on("browser-window-created", (_, w) => {
           );
         report("Orb motion passed", mode);
       }
+      const motion =
+        "document.querySelector('[aria-label=\"Animations\"]').click()";
+      if (await js('document.documentElement.dataset.motion==="off"'))
+        await js(motion);
+      if (await js('document.documentElement.dataset.theme==="light"'))
+        await js('document.querySelector(".preferences button").click()');
       await checkOrb("expanded widget");
+      await js(motion);
+      await sleep(400);
+      const snapshot = "document.querySelector('canvas.orb').toDataURL()";
+      const still = await runWidget(snapshot);
+      await sleep(400);
+      if (
+        still !== (await runWidget(snapshot)) ||
+        (await js(
+          'getComputedStyle(document.querySelector(".fly")).animationName!=="none"',
+        ))
+      )
+        throw Error("Reduced motion");
+      await js(motion);
+      report("Reduced motion passed");
       await runWidget(
         "document.querySelector('[aria-label=\"Minimize orb\"]').click()",
       );
@@ -127,6 +155,9 @@ app.on("browser-window-created", (_, w) => {
           `
 import sqlite3, uuid
 with sqlite3.connect(".cache/ui-test/data/coldpilot.db") as c:
+    c.execute("DELETE FROM daily_stats WHERE account_id='chart-demo'")
+    for i,(sent,replies) in enumerate([(42,11),(32,8),(37,12),(21,3),(29,9),(18,4),(11,2)]):
+        c.execute("INSERT INTO daily_stats(day, account_id,sent,replies) VALUES(date('now',?), 'chart-demo', ?,?)", ("-%d day"%i,sent,replies))
     for _ in range(2):
         mid = uuid.uuid4().hex
         c.execute("INSERT INTO messages(id,message_id,direction,created_at,reply_notice,is_read) VALUES (?,?,'in',datetime('now'),1,0)", (mid,mid))
@@ -168,11 +199,47 @@ with sqlite3.connect(".cache/ui-test/data/coldpilot.db") as c:
           out || "FAIL",
           await js('document.querySelector(".toast")?.innerText||""'),
         );
-        if (!i)
-          fs.writeFileSync(
-            ".cache/home.png",
-            (await wc.capturePage()).resize({ width: 860 }).toPNG(),
+        if (!i) {
+          await js("document.querySelector('[title=Refresh]').click()");
+          await sleep(1700);
+          await capture("home");
+          await js('document.querySelector(".plot-point").focus()');
+          if (!(await js('!!document.querySelector(".readout")')))
+            throw Error("Chart tooltip");
+          await js(
+            'document.querySelector(".segments button:last-child").click()',
           );
+          await sleep(350);
+          if (await js('document.querySelectorAll(".plot-point").length!==14'))
+            throw Error("Chart range");
+          await js('document.querySelector(".preferences button").click()');
+          await sleep(850);
+          await capture("light");
+          await js('document.querySelector(".preferences button").click()');
+          await js(
+            'window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true}))',
+          );
+          await sleep(320);
+          if (
+            !(await js(
+              'document.querySelector("dialog[open] input")===document.activeElement',
+            ))
+          )
+            throw Error("Quick navigation");
+          await capture("jump");
+          await js('document.querySelector(".jump-bar button").click()');
+          const size = w.getSize();
+          w.setSize(945, 665);
+          await sleep(500);
+          if (await js("document.documentElement.scrollWidth > innerWidth"))
+            throw Error("Compact dashboard overflow");
+          await capture("compact");
+          w.setSize(...size);
+          report("Dashboard controls passed");
+        }
+        if (i === 1) await capture("mail");
+        if (i === 7) await capture("assistant");
+        if (i === 9) await capture("accounts");
       }
       await js('document.querySelectorAll("aside button")[7].click()');
       await sleep(700);
